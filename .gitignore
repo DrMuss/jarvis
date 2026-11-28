@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.jarvis-machine.env
+data/
+*.wav
+.DS_Store

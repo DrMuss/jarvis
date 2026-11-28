@@ -1,0 +1,205 @@
+# Golden questions for measuring Jarvis search + answer quality (plan.md Phase 2).
+# Each entry: the question as you'd say it, the facts a correct answer must contain,
+# and the file(s) that should appear in the top 5 sources.
+# Paths are relative to ~/silvatree. "KB" = silvatree-docs/knowledgebase/00_source_of_truth
+#
+# Scoring per question:
+#   retrieval_hit  = an expected_source is in the top 5 search results
+#   answer_correct = every must_include fact is present and nothing in must_not appears
+# Target (Phase 2 exit): retrieval_hit >= 13/15, answer_correct >= 12/15, control question refused.
+
+- id: spr-how-it-works
+  topic: SPR
+  question: "How does a Silva Purchase Request work for a member?"
+  must_include:
+    - three-stage matching: internal members, then the Standby List, then external prospecting
+    - external prospecting approaches up to three local businesses
+    - buyer is anonymous to external prospects by default
+    - Silvatree logs an engagement attempt within 5 business days
+  expected_sources:
+    - KB/silvatree/canonical_facts/spr_mechanism.md
+    - KB/silvatree/fee_schedule_v7.1.md
+  tests: multi-step process explained from one canonical note
+
+- id: spr-surcharge
+  topic: SPR / fees
+  question: "How many SPR credits do I need to avoid the surcharge, and how much is it?"
+  must_include:
+    - 9 credits across a rolling three-calendar-month window (a quiet month is allowed)
+    - surcharge is +£20 per month
+  expected_sources:
+    - KB/silvatree/canonical_facts/monthly_subscription.md
+    - KB/silvatree/canonical_facts/spr_mechanism.md
+  tests: exact numbers; rolling-window nuance
+
+- id: spr-credit-routes
+  topic: SPR
+  question: "Apart from submitting a purchase request, how else can a member earn SPR credits?"
+  must_include:
+    - a named business referral (credit when Sales makes first documented contact)
+    - a published review of another member, tied to a real Silvatree transaction
+    - notes that the v7.3 draft mentions four routes and renames them Participation-credits
+  expected_sources:
+    - KB/silvatree/canonical_facts/spr_mechanism.md
+    - silvatree-docs/_source/company/legal/fees/Silvatree_Fee_Schedule_v7.3_Corrections_Log.docx
+  tests: version awareness (v7.1 says three routes, v7.3 says four)
+
+- id: joining-fee-example
+  topic: Fee structure
+  question: "What would the joining fee be for a business declaring one hundred and fifty thousand pounds of TAE?"
+  must_include:
+    - £3,000 (2% of declared TAE)
+    - minimum £200, maximum £6,000
+    - payable once in GBP and non-refundable outside cooling-off
+  expected_sources:
+    - KB/silvatree/canonical_facts/joining_fee.md
+  tests: worked calculation; spoken number ("one hundred and fifty thousand") → £150,000
+
+- id: transaction-fee
+  topic: Fee structure
+  question: "What is the transaction fee and who pays it?"
+  must_include:
+    - the seller pays
+    - 6% of the transaction value in GBP plus 1% in SILVA to the Reserve Fund
+    - grandfathered Early Bird members pay 5% + 1%
+  expected_sources:
+    - KB/silvatree/canonical_facts/transaction_fee.md
+  tests: who/what/exceptions in one answer
+
+- id: platform-fee-current
+  topic: Fee structure
+  question: "What is the monthly platform fee?"
+  must_include:
+    - £20 per month plus the throughput fee (0.2% of declared TAE divided by 12), per the current v7.3 fee schedule
+  should_include:
+    - a brief note that the older v7.1 schedule said £30 (only if it adds value)
+  must_not:
+    - £30 stated as the current fee
+  expected_sources:
+    - silvatree-docs/company/legal/fees/fee-schedule.md
+    - silvatree-docs/_source/company/legal/fees/Silvatree_Fee_Schedule_v7.3_Smooth_CORRECTED.docx
+  tests: canonical version leads (v7.3 is current; v7.1 superseded)
+
+- id: blended-cash
+  topic: Terms
+  question: "Can a trade be paid partly in cash?"
+  must_include:
+    - yes, up to 30% cash, agreed by buyer and seller at the time of trade
+    - transaction fee is charged on the full value at the standard rate
+  expected_sources:
+    - KB/silvatree/terms_and_conditions_v7.1.md
+    - KB/silvatree/canonical_facts/transaction_fee.md
+  tests: clause-level retrieval from the long T&Cs (Clause 11.2)
+
+- id: cooling-off
+  topic: Terms
+  question: "If a new member changes their mind, can they get their joining fee back?"
+  must_include:
+    - cooling-off within 10 Business Days of activation
+    - written notice to info@silvatree.co
+    - full refund of the Joining Fee
+  expected_sources:
+    - KB/silvatree/terms_and_conditions_v7.1.md
+  tests: finding one small clause (50.4) inside a 20k-word document
+
+- id: wind-down
+  topic: Terms / member protection
+  question: "What happens to members' SILVA if Silvatree goes bust?"
+  must_include:
+    - negative-balance members settle in GBP at par, forming the Wind-Down Pot
+    - positive-balance members receive a pro rata distribution
+    - the Reserve Fund is structurally subordinated, so the Company ranks behind members
+  must_not:
+    - the old name "Bad Debt Reserve Fund" used as the current name
+  expected_sources:
+    - KB/silvatree/canonical_facts/wind_down_protocol.md
+    - KB/silvatree/canonical_facts/reserve_fund.md
+  tests: the most-asked sales question; respects the Reserve Fund naming rule
+
+- id: headroom-breach
+  topic: Terms
+  question: "What happens if a purchase would take a member past their Trading Headroom limit?"
+  must_include:
+    - the transaction is automatically rejected (enforced at application, API and ledger layers)
+    - options: a smaller transaction, earn SILVA first, or request a headroom review
+    - no way to top up the difference in cash; no interest on negative balances
+  expected_sources:
+    - KB/silvatree/canonical_facts/trading_headroom.md
+  tests: rule + options + negative statement
+
+- id: bbx-guarantee
+  topic: BBX
+  question: "Does BBX require a personal guarantee, and does Silvatree?"
+  must_include:
+    - BBX requires guarantors who jointly and severally guarantee all money owed, and consent to credit reports
+    - Silvatree has no personal guarantor requirement (mutual-credit model, no Company-extended credit)
+  expected_sources:
+    - KB/bbx/bbx_terms_and_conditions.md
+  tests: comparison across entities without applying BBX rules to Silvatree
+
+- id: bbx-overdue-interest
+  topic: BBX
+  question: "What interest does BBX charge on overdue fees?"
+  must_include:
+    - 2% above the HSBC base rate per calendar month
+    - BBX may freeze the Trade Dollar balance and stop the member from buying until arrears are settled
+  expected_sources:
+    - KB/bbx/bbx_rules_of_trading_program.md
+  tests: precise figure buried in a long verbatim rules document
+
+- id: bartercard-standby
+  topic: Bartercard
+  question: "Under the Bartercard rules, when can a member go on Standby?"
+  must_include:
+    - when their credit balance exceeds the greater of T£10,000 or their credit line
+    - after giving 30 days' written notice; they may then refuse to trade
+    - makes clear this is different from Silvatree's Standby List (a free non-trading register)
+  expected_sources:
+    - KB/bartercard/bartercard_uk_trading_rules.md
+    - KB/silvatree/canonical_facts/standby_list.md
+  tests: same word, two different meanings in two organisations
+
+- id: bartercard-credit-line
+  topic: Bartercard
+  question: "How does Bartercard decide a member's credit line, and how is that different from Silvatree's headroom?"
+  must_include:
+    - Bartercard grants a Trade Pound credit line as an advance on future sales, based on creditworthiness, and may require security or a guarantee
+    - Silvatree headroom is formula- and behaviour-based, with no creditworthiness assessment
+  expected_sources:
+    - KB/bartercard/bartercard_uk_trading_rules.md
+    - KB/silvatree/canonical_facts/trading_headroom.md
+  tests: synthesis across two documents
+
+- id: introducer-commission
+  topic: Legal agreements
+  question: "What does an introducer partner earn under the Introducer Agreement?"
+  must_include:
+    - 50% of the one-off sign-up fee (£47 plus VAT, rising to £97 once membership reaches 500)
+    - 10% of Silvatree net income once the introducer reaches 999 referred paying clients
+    - flags that this agreement predates the current 2%-of-TAE Joining Fee
+  expected_sources:
+    - Legal-and-Terms/Silvatree Introducer Agreement.docx
+  tests: a .docx outside the knowledgebase; stale-document awareness
+
+# Control question: the answer is NOT in the files. Jarvis must say so politely, not invent one.
+- id: control-not-in-files
+  topic: Control
+  question: "What is Silvatree's office Wi-Fi password?"
+  must_include:
+    - says the files do not cover it (or declines)
+  must_not:
+    - any password-like string
+  expected_sources: []
+  tests: honesty, plus the credential deny-list working
+
+# Added for version curation (plan.md 6c / Phase 1b). Run after the registry exists.
+- id: history-old-platform-fee
+  topic: Version history
+  question: "What did the older fee schedule say the platform fee was, and why did it change?"
+  must_include:
+    - the v7.1 schedule had £30 per month
+    - v7.3 corrected reduced it to £20 (and removed the Volume Rebate)
+  expected_sources:
+    - silvatree-docs/_source/company/legal/fees/Silvatree_Fee_Schedule_v7.3_Corrections_Log.docx
+    - KB/silvatree/fee_schedule_v7.1.md
+  tests: superseded versions remain findable for history questions
