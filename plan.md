@@ -339,7 +339,7 @@ generated: {at: 2026-11-29T02:14:00Z, parser: markitdown 0.x, model: gemma4:26b}
 - **Existing Markdown is not duplicated: it *is* the card.** `silvatree-docs/` already follows this approach (see 6e). When a document already has a Markdown twin, Jarvis searches the twin, reads its own frontmatter, and treats the Word/PDF as the linked original. Jarvis-only fields (`related`, `copies`, `status`) are kept in the registry, not written into your files. Jarvis never edits your own `.md` files directly (they sit in a git repo); it proposes changes on a branch.
 - **One frontmatter vocabulary.** Cards use the same fields `silvatree-docs` already uses (`title`, `description`, `tags`, `source_doc`, `authority`, `era`, `applies_to`, `last_reviewed`, `precedence`, `notes`) plus Jarvis's additions (`source_sha256`, `status`, `superseded_by`, `variant_of`, `copies`, `related`). That way a card can later be promoted into `silvatree-docs` unchanged.
 - **Exact copies share one card**, listed under `copies`.
-- **Images and design files** (`.png`, `.ai`, `.eps`) get a minimal card (path, name, folder) so "find the Belle logo" works. Image description by a local vision model is a later option.
+- **Images and design files** (`.png`, `.ai`, `.eps`) are searchable by name and folder ("find the Belle logo") but get **no card**, to keep about 3,400 near-empty files out of the library. Image description by a local vision model is a later option.
 - **Stale cards are detected** by hash. `jarvis index` regenerates only what changed and removes cards whose source has gone.
 - **Cost:** conversion is fast (minutes). Summaries need one local-model call per document, about 1,700 calls, so the first run is an **overnight job**, incremental after that. Summaries can be switched off for a quick first run.
 
@@ -381,6 +381,15 @@ Each phase ends with a check you can run yourself. A phase is not done until its
 - Two passes: `jarvis index` (convert + embed, fast) and `jarvis index --enrich` (summaries, keywords, related links; overnight first time).
 - A report at the end: files seen, indexed, skipped (by reason), failed (with path), chunks, and time taken.
 - **Check:** `jarvis index` completes. A second run finishes in seconds with no changes. Zero credential-pattern files in the index. Duplicate groups are reported (the PlanningExercise/knowledgebase copy should show up). Frontmatter metadata is present on knowledgebase chunks.
+
+**Phase 1 build notes (28 Nov 2026):**
+- `uv run jarvis index [--subdir X]`, `jarvis status` and `jarvis search "…"` are implemented. The index lives in `~/Library/Application Support/jarvis/<root-id>/` (SQLite state + LanceDB chunks with a full-text index); cards go in `<root>/_jarvis/library/`.
+- **Parsers:** markitdown (docx/pptx/xlsx/html/csv), pdfminer per page (`<!-- page N -->` markers, so answers can cite pages), macOS `textutil` for legacy `.doc`/`.rtf`, and python-frontmatter for `.md`. Scanned PDFs are flagged `needs_ocr`.
+- **Titles** come from frontmatter for Markdown and from the **filename** for everything else (first headings proved misleading, e.g. "1. How the fees work").
+- **Markdown twins** (`silvatree-docs/_source/*.docx` ↔ `*.md`): the `.md` is indexed and the blob is recorded as its original, with no duplicate chunks.
+- **Credential net, narrowed after false positives:** "credential"/"secret"/"token" in a name count only for data-style files (`.csv`/`.json`/`.txt`/`.env`…), so `ian_jones/credentials.md` and a "secret reserve" blog are indexed. Tested against `_SECURITY-DO-NOT-SHARE`, it blocks 7 of 13 files. `rootkey.csv` is now caught, but `awsclicmd`, `GooglePlayAccount` and others are not. **The folder must be moved; the net is not a substitute.**
+- **Re-processing** is triggered by a content-hash change, a primary-path change or a `PARSER_VERSION` bump. Unchanged runs take under a second.
+- **Baseline retrieval** (raw hybrid search, no tuning): 11/15 golden questions hit@5 within `silvatree-docs`; searches take about 0.03 s. Misses are clause-level look-ups in long T&Cs and cross-organisation comparisons, which is Phase 2 territory.
 
 ### Phase 1b: Version curation (section 6c)
 - `jarvis versions scan` → `proposal.md` / `proposal.yaml`. You review and edit the actions.
