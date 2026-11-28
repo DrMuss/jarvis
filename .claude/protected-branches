@@ -1,0 +1,3 @@
+# Branches Claude Code may not commit or push to directly (read by the claude-core protected-branch hook).
+# Jarvis has no deployment, so main is open; only a future production branch is protected.
+production
