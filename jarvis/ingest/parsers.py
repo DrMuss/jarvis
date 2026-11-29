@@ -11,6 +11,39 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PARSER_VERSION = "2"  # bump to force every card to be regenerated
+# Per-type versions on top of PARSER_VERSION: bump one to re-process only that type.
+TYPE_VERSIONS = {".md": "4", ".markdown": "4"}  # 3-4: lenient frontmatter (wiki-links broke strict YAML)
+
+
+def version_for(ext: str) -> str:
+    extra = TYPE_VERSIONS.get(ext.lower())
+    return f"{PARSER_VERSION}.{extra}" if extra else PARSER_VERSION
+
+
+def lenient_frontmatter(raw: str) -> tuple[dict, str] | None:
+    """Frontmatter that strict YAML rejects (e.g. `related: [[a]], [[b]]`): read it key by key."""
+    match = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", raw, re.S)
+    if not match:
+        return None
+    import yaml
+
+    meta: dict = {}
+    key = None
+    for line in match.group(1).splitlines():
+        top = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
+        if top:
+            key, value = top.group(1), top.group(2).strip()
+            if "[[" in value:  # wiki-links: [[a]], [[b]] → ["a", "b"]
+                parsed = re.findall(r"\[\[([^\]]+)\]\]", value)
+            else:
+                try:
+                    parsed = yaml.safe_load(value) if value else ""
+                except yaml.YAMLError:
+                    parsed = value
+            meta[key] = parsed if parsed is not None else ""
+        elif key and line.startswith((" ", "\t")):  # continuation of a folded value
+            meta[key] = f"{meta[key]} {line.strip()}".strip() if isinstance(meta[key], str) else meta[key]
+    return meta, match.group(2)
 
 
 @dataclass
@@ -54,8 +87,9 @@ def _markdown(path: Path) -> Parsed:
     try:
         post = frontmatter.loads(raw)
         meta, body = dict(post.metadata), post.content
-    except Exception:  # malformed YAML: keep the text, drop the metadata
-        meta, body = {}, raw
+    except Exception:  # strict YAML rejected it: read the frontmatter key by key instead
+        lenient = lenient_frontmatter(raw)
+        meta, body = lenient if lenient else ({}, raw)
     meta = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in meta.items()}
     title = str(meta.get("title") or _first_heading(body) or clean_title(path.stem))
     return Parsed(body, title, meta, parser="frontmatter")

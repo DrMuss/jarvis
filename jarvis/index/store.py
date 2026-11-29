@@ -63,6 +63,7 @@ def chunk_schema() -> pa.Schema:
         pa.field("heading", pa.string()),
         pa.field("page", pa.int32()),
         pa.field("text", pa.string()),
+        pa.field("search_text", pa.string()),   # title + heading + text: what the keyword index sees
         pa.field("authority", pa.string()),
         pa.field("era", pa.string()),
         pa.field("applies_to", pa.string()),
@@ -86,6 +87,9 @@ class Store:
             self.chunks = self.lance.open_table(CHUNK_TABLE)
         except (ValueError, FileNotFoundError):
             self.chunks = self.lance.create_table(CHUNK_TABLE, schema=chunk_schema())
+        if "search_text" not in self.chunks.schema.names:  # migration: headings were invisible to keyword search
+            self.chunks.add_columns({"search_text": "concat_ws(' ', title, heading, text)"})
+            self.rebuild_fts()
 
     # ---------------------------------------------------------------- files
     def file_row(self, rel: str) -> sqlite3.Row | None:
@@ -143,7 +147,7 @@ class Store:
         from lancedb.index import FTS
 
         if self.chunks.count_rows() > 0:
-            self.chunks.create_index("text", config=FTS(with_position=True), replace=True)
+            self.chunks.create_index("search_text", config=FTS(with_position=True), replace=True)
 
     def commit(self) -> None:
         self.db.commit()

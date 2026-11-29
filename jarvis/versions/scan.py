@@ -399,6 +399,12 @@ def summarise_copies(store: Store) -> list[dict]:
 def write_proposal(settings: Settings, families: list[Family], copies: list[dict]) -> tuple[Path, Path]:
     out_dir = settings.jarvis_dir / "versions"
     out_dir.mkdir(parents=True, exist_ok=True)
+    previous = out_dir / "proposal.yaml"
+    if previous.exists():  # keep decisions already made: a rescan must never undo a review
+        kept = {f["id"]: f.get("action") for f in (yaml.safe_load(previous.read_text()) or {}).get("families", [])}
+        for f in families:
+            if kept.get(f.id) and kept[f.id] != "review":
+                f.action = kept[f.id]
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     data = {
         "generated_at": stamp,

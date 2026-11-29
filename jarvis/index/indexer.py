@@ -24,7 +24,7 @@ from jarvis.index.embed import embed_texts
 from jarvis.index.store import Store
 from jarvis.ingest import cards
 from jarvis.ingest.chunker import chunk_markdown
-from jarvis.ingest.parsers import PARSER_VERSION, Parsed, parse_job
+from jarvis.ingest.parsers import Parsed, parse_job, version_for
 from jarvis.ingest.walker import Entry, markdown_twin, walk
 
 console = Console()
@@ -100,7 +100,8 @@ def _chunk_rows(sha: str, rel: str, kind: str, parsed: Parsed, settings: Setting
     return [
         {
             "chunk_id": f"{sha[:16]}-{index}", "sha256": sha, "rel": rel, "title": parsed.title, "top_folder": top,
-            "ext": ext, "kind": kind, "chunk_index": index, "heading": heading, "page": page, "text": text, **labels,
+            "ext": ext, "kind": kind, "chunk_index": index, "heading": heading, "page": page, "text": text,
+            "search_text": " ".join(part for part in (parsed.title, heading, text) if part), **labels,
         }
         for text, heading, page, index in pieces
     ]
@@ -179,7 +180,7 @@ def run_index(settings: Settings, subdir: str | None = None, limit: int | None =
                                  indexed_at=_now())
             continue
         if (doc and doc["status"] in ("indexed", "empty") and doc["primary_rel"] == primary
-                and doc["parser_version"] == PARSER_VERSION and not doc["needs_ocr"]):
+                and doc["parser_version"] == version_for(Path(primary).suffix) and not doc["needs_ocr"]):
             report.docs_unchanged += 1
             continue
         todo.append((sha, primary))
@@ -231,7 +232,7 @@ def run_index(settings: Settings, subdir: str | None = None, limit: int | None =
                          status="indexed" if rows else "empty", chars=len(parsed.text), n_chunks=len(rows), pages=parsed.pages,
                          needs_ocr=int(parsed.needs_ocr), truncated=int(parsed.truncated), meta_json=json.dumps(meta, default=str),
                          card_rel=card_rel, error=None, original_of=None, indexed_at=_now(),
-                         parser_version=PARSER_VERSION)
+                         parser_version=version_for(Path(primary).suffix))
         pending_shas.append(sha)
         pending_rows.extend(rows)
         if len(pending_rows) >= EMBED_GROUP:

@@ -77,6 +77,87 @@ def search(query: str, k: int = typer.Option(8, help="Number of results."), root
         console.print(f"[bold]{i}.[/] {hit.title}{label}\n   [cyan]{where}[/]\n   {hit.text[:220].replace(chr(10), ' ')}…\n")
 
 
+def _show_answer(answer, streamed: bool) -> None:
+    from jarvis.answer import short_label
+
+    if not streamed:
+        console.print(f"\n[bold]{answer.text}[/]")
+    if answer.sources:
+        console.print()
+        for s in answer.sources:
+            cited = s.number in answer.cited
+            where = s.hit.rel + (f" · p{s.hit.page}" if s.hit.page else "")
+            style = "" if cited else "dim"
+            label = short_label(s.label)
+            console.print(f"[{style}][{s.number}] {s.hit.title} [cyan]{where}[/cyan] [italic]{label}[/italic][/{style}]" if style
+                          else f"[{s.number}] {s.hit.title} [cyan]{where}[/cyan] [italic]{label}[/italic]")
+    t = answer.seconds
+    console.print(f"[dim]plan {t.get('plan', 0):.2f}s · search {t.get('search', 0):.2f}s · think {t.get('think', 0):.2f}s"
+                  + (f" · filters: {answer.plan.where()}" if answer.plan and answer.plan.where() else "") + "[/dim]")
+
+
+@app.command()
+def ask(question: str, root: Optional[str] = typer.Option(None)) -> None:
+    """Ask one question; get a short answer with numbered sources."""
+    from jarvis.answer import ask as run_ask
+
+    settings = load_settings(root)
+    console.print()
+    answer = run_ask(settings, question, on_token=lambda piece: console.print(piece, end="", style="bold", markup=False, highlight=False))
+    console.print()
+    _show_answer(answer, streamed=True)
+
+
+@app.command()
+def chat(root: Optional[str] = typer.Option(None)) -> None:
+    """A conversation: follow-ups remember the last few turns. 'open 2', 'open it', 'show 3 in finder', 'quit'."""
+    from jarvis.actions import open_file, parse_open
+    from jarvis.answer import ask as run_ask
+    from jarvis.index.store import Store
+
+    settings = load_settings(root)
+    store = Store(settings.data_dir)
+    history: list[dict] = []
+    last = None
+    console.print("[bold]Jarvis[/] at your service. Ask about anything in "
+                  f"{settings.root}. Type 'open 2', 'open it', 'show 1 in finder', or 'quit'.\n")
+    while True:
+        try:
+            question = console.input("[bold cyan]you ›[/] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not question:
+            continue
+        if question.lower() in {"quit", "exit", "bye", "goodbye"}:
+            console.print("Very good. I shall be here.")
+            break
+        command = parse_open(question)
+        if command is not None:
+            number, reveal = command
+            if not last or not last.sources:
+                console.print("There is nothing to open yet; ask me something first.")
+                continue
+            if number is None:
+                number = (last.cited or [1])[0]
+            if number == -1:
+                number = len(last.sources)
+            source = next((s for s in last.sources if s.number == number), None)
+            if source is None:
+                console.print(f"There is no source {number}; I gave you {len(last.sources)}.")
+                continue
+            receipt = open_file(settings, source.hit.rel, reveal=reveal)
+            console.print(receipt.message if receipt.ok else f"[red]{receipt.message}[/]")
+            continue
+        console.print("[bold]jarvis ›[/] ", end="")
+        last = run_ask(settings, question, history=history, store=store,
+                       on_token=lambda piece: console.print(piece, end="", style="bold", markup=False, highlight=False))
+        console.print()
+        _show_answer(last, streamed=True)
+        console.print()
+        history += [{"role": "user", "content": last.plan.standalone if last.plan else question},
+                    {"role": "assistant", "content": last.text}]
+
+
 versions_app = typer.Typer(no_args_is_help=True, help="Find superseded versions and choose canonical documents (plan.md 6c).")
 app.add_typer(versions_app, name="versions")
 
@@ -84,7 +165,7 @@ app.add_typer(versions_app, name="versions")
 @versions_app.command("scan")
 def versions_scan(
     root: Optional[str] = typer.Option(None),
-    notes: bool = typer.Option(False, "--notes", help="Summarise what changed between versions (local brain; cached)."),
+    notes: bool = typer.Option(True, "--notes/--no-notes", help="Summarise what changed between versions (local brain; cached)."),
     all_notes: bool = typer.Option(False, "--all-notes", help="Change notes for every chain, not just key documents."),
 ) -> None:
     """Read-only: propose a canonical document for each group of versions."""
@@ -160,12 +241,57 @@ def versions_undo(manifest: str, root: Optional[str] = typer.Option(None)) -> No
 
 
 @app.command("eval")
-def evaluate(k: int = typer.Option(5, help="Count a hit if found in the top k."), root: Optional[str] = typer.Option(None)) -> None:
-    """Score retrieval against eval/golden.yaml."""
-    from jarvis.evaluate import run_eval
+def evaluate(
+    k: int = typer.Option(5, help="Count a hit if found in the top k."),
+    planner: bool = typer.Option(True, "--planner/--no-planner", help="Rewrite questions into searches with the local brain."),
+    answers: bool = typer.Option(False, "--answers", help="Also answer each question and mark it against its required facts."),
+    only: Optional[str] = typer.Option(None, help="Only this question id (answers mode)."),
+    repeat: int = typer.Option(1, help="Answer each question N times and report pass rates (answers vary run to run)."),
+    root: Optional[str] = typer.Option(None),
+) -> None:
+    """Score retrieval (and optionally answers) against eval/golden.yaml."""
+    from jarvis.evaluate import run_answer_eval, run_eval
 
     settings = load_settings(root)
-    results = run_eval(settings, k=k)
+    if answers and repeat > 1:
+        from collections import defaultdict
+
+        runs = [run_answer_eval(settings, only=only) for _ in range(repeat)]
+        rate, missing = defaultdict(int), defaultdict(set)
+        for results in runs:
+            for r in results:
+                rate[r.id] += r.passed
+                missing[r.id] |= set(r.missing) | set(r.violations)
+        for qid, n in rate.items():
+            mark = "[green]✔[/]" if n == repeat else ("[yellow]~[/]" if n else "[red]✘[/]")
+            console.print(f"{mark} {qid:<28} {n}/{repeat}")
+            if n < repeat:
+                for m in sorted(missing[qid]):
+                    console.print(f"    [dim]{m}[/]")
+        per_run = [sum(r.passed for r in results) for results in runs]
+        console.print(f"\n[bold]core facts correct per run: {per_run} of {len(runs[0])}[/]  ·  "
+                      f"always right: {sum(n == repeat for n in rate.values())}  ·  sometimes: {sum(0 < n < repeat for n in rate.values())}  ·  never: {sum(n == 0 for n in rate.values())}")
+        return
+    if answers:
+        results = run_answer_eval(settings, only=only)
+        for r in results:
+            console.print(f"{'[green]✔[/]' if r.passed else '[red]✘[/]'} {r.id:<28} {r.seconds:.1f}s")
+            for m in r.missing:
+                console.print(f"    [yellow]missing:[/] {m}")
+            for v in r.violations:
+                console.print(f"    [red]forbidden:[/] {v}")
+            for d in r.details_missing:
+                console.print(f"    [dim]detail not mentioned: {d}[/]")
+            if not r.passed or only:
+                console.print(f"    [dim]{r.answer}[/]")
+        passed = sum(r.passed for r in results)
+        found, total = sum(r.details_found for r in results), sum(r.details_total for r in results)
+        console.print(f"\n[bold]core facts correct: {passed}/{len(results)}[/]  ·  details mentioned: {found}/{total}"
+                      f"  ·  mean {sum(r.seconds for r in results) / max(1, len(results)):.1f}s per question")
+        return
+        console.print(f"\n[bold]answers correct: {passed}/{len(results)}[/]  ·  mean {sum(r.seconds for r in results) / max(1, len(results)):.1f}s per question")
+        return
+    results = run_eval(settings, k=k, use_planner=planner)
     for r in results:
         mark = "[green]✔[/]" if r.hit else "[red]✘[/]"
         extra = "" if r.canonical_first is None else (" [green]canonical first[/]" if r.canonical_first else " [yellow]older version first[/]")

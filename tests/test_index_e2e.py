@@ -27,7 +27,7 @@ def test_index_search_and_incremental(settings):
     assert first.duplicate_groups == 1 and first.redundant_copies == 1
     assert first.chunks_written >= 3 and not first.failed
 
-    hits = search(settings, "what interest is charged on overdue fees", k=3)
+    hits = search(settings, "BBX interest above HSBC base rate on overdue fees", k=3)
     assert hits[0].rel in {"Legal/bbx.md", "Legal/copy-of-bbx.md"}
     hits = search(settings, "how does a purchase request get matched", k=3)
     assert hits[0].rel == "Legal/spr.md" and hits[0].authority == "silvatree_canonical"

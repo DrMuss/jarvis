@@ -66,3 +66,16 @@ def test_chunker_headings_pages_and_tables():
     assert all(c.page == 2 for c in table_chunks)
     assert all(c.text.startswith("| Name | Fee |") for c in table_chunks), "every table piece repeats the header"
     assert all(len(c.text) <= 900 for c in chunks)
+
+
+def test_lenient_frontmatter_with_wikilinks(tmp_path):
+    from jarvis.ingest.parsers import parse
+    note = tmp_path / "monthly_subscription.md"
+    note.write_text("---\ntitle: Monthly Subscription\nsource: fee_schedule_v7.1.md (Sections 2.2)\nauthority: silvatree_canonical\n"
+                    "last_reviewed: 2026-05-27\nrelated: [[spr_mechanism]], [[tae_concept]]\n---\n# Monthly Subscription\n\nPlatform fee.\n")
+    parsed = parse(note, 10000)
+    assert parsed.meta["authority"] == "silvatree_canonical"
+    assert parsed.meta["source"].startswith("fee_schedule_v7.1.md")
+    assert str(parsed.meta["last_reviewed"]).startswith("2026-05-27")
+    assert parsed.meta["related"] == ["spr_mechanism", "tae_concept"]
+    assert parsed.title == "Monthly Subscription" and "Platform fee." in parsed.text

@@ -1,0 +1,265 @@
+"""Ask a question, get a short spoken-style answer with numbered sources.
+
+question → plan (filters, searches) → hybrid retrieval (version-aware) → labelled sources →
+persona (stable prefix) + history + sources + question → local brain → answer + citations.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable, Iterator
+
+from jarvis.brain import llm
+from jarvis.brain.persona import PERSONA, SMALL_TALK_PERSONA
+from jarvis.config import Settings
+from jarvis.index.store import Store
+from jarvis.search.planner import Plan, plan
+from jarvis.search.retrieve import Hit, search
+from jarvis.versions import registry
+
+SOURCES_K = 6
+MAX_SOURCE_CHARS = 7600     # a whole chunk (≤3.6k) or a whole short note (≤7.5k): never cut mid-passage
+CONTEXT_BUDGET_CHARS = 24000  # ~6k tokens of sources; lowest-ranked sources are dropped first
+HISTORY_TURNS = 3
+ORG_REFERENCE = {"bbx": "BBX", "bartercard": "Bartercard", "barter traders": "Barter Traders", "hmrc": "HMRC (external guidance)"}
+
+
+@dataclass
+class Source:
+    number: int
+    hit: Hit
+    label: str
+
+
+@dataclass
+class Answer:
+    question: str
+    text: str
+    sources: list[Source]
+    cited: list[int]
+    plan: Plan | None
+    seconds: dict = field(default_factory=dict)
+
+    @property
+    def cited_sources(self) -> list[Source]:
+        return [s for s in self.sources if s.number in self.cited]
+
+
+def _org(hit: Hit) -> str | None:
+    """Whose rules a source describes: from frontmatter (era), the knowledgebase's per-organisation
+    folders (00_source_of_truth/bbx/…), or the file's own name; never from an arbitrary parent folder
+    (a Silvatree business plan in 'SubmittedtoHMRC/' is still Silvatree's)."""
+    if hit.era == "silvatree":
+        return None
+    stem = Path(hit.rel).stem.lower().replace("_", " ").replace("-", " ")
+    org_folder = re.search(r"00_source_of_truth/([^/]+)/", hit.rel.lower())
+    for key, name in ORG_REFERENCE.items():
+        if key in hit.era.lower() or (org_folder and key == org_folder.group(1)) or stem.startswith(key) or f" {key} " in f" {stem} ":
+            return name
+    return None
+
+
+def is_official(hit: Hit) -> bool:
+    """The curated repo and canonical notes: what the company itself calls its source of truth."""
+    return (hit.authority.endswith("canonical")
+            or hit.rel.startswith("silvatree-docs/company/")
+            or hit.rel.startswith("silvatree-docs/knowledgebase/00_source_of_truth/silvatree/"))
+
+
+@lru_cache(maxsize=4096)
+def document_date(root: str, rel: str, last_reviewed: str) -> str:
+    from jarvis.versions.signals import date_from_name, docx_modified
+
+    if last_reviewed[:10] and re.match(r"\d{4}-\d{2}-\d{2}$", last_reviewed[:10]):
+        return last_reviewed[:10]
+    path = Path(root) / rel
+    return date_from_name(path.stem) or docx_modified(path) or ""
+
+
+def label_for(hit: Hit, versions: dict, root: Path | None = None) -> str:
+    """The tag the brain sees in front of each source, e.g. [Silvatree · OFFICIAL · LATEST VERSION · v7.1 · 2026-05-27]."""
+    entry = versions.get(hit.rel, {})
+    parts = []
+    org = _org(hit)
+    parts.append(f"REFERENCE: {org} rules, not Silvatree's" if org else "Silvatree")
+    if not org and is_official(hit):
+        parts.append("OFFICIAL source of truth")
+    status = entry.get("status")
+    if status in ("canonical", "copy", "original"):
+        parts.append("LATEST VERSION of this document")
+    elif status == "superseded":
+        parts.append(f"SUPERSEDED by {entry.get('superseded_by', 'a newer version').split('/')[-1]}")
+    elif status == "near-copy":
+        parts.append("copy of the current version")
+    if entry.get("based_on_superseded"):
+        parts.append("WRITTEN FROM AN OUT-OF-DATE SOURCE: " + "; ".join(entry["based_on_superseded"])
+                     + ". Its explanations still stand; where a figure differs from the newer document, the newer one wins")
+    if entry.get("version"):
+        parts.append(f"v{entry['version']}")
+    date = entry.get("date") or (document_date(str(root), hit.rel, hit.last_reviewed) if root else "")
+    if date:
+        parts.append(f"dated {date}")
+    return " · ".join(parts)
+
+
+SECRET_ASSIGNMENT = re.compile(
+    r"((?:pass(?:word|wd|code)?|pwd|api[_ -]?key|secret[_ -]?key|access[_ -]?key|token|pin)\s*[:=]\s*['\"]?)([^\s'\"<>,;]{6,})", re.I)
+SECRET_TOKEN = re.compile(r"\b(AKIA[0-9A-Z]{16}|sk_(?:live|test)_[0-9a-zA-Z]{16,}|sl_[0-9a-zA-Z_\\]{20,}|xox[bap]-[0-9A-Za-z-]{10,}|SG\.[\w-]{20,}\.[\w-]{20,})")
+
+
+def redact(text: str) -> str:
+    """Jarvis speaks aloud: credential-shaped values never reach the brain (the files are untouched)."""
+    text = SECRET_ASSIGNMENT.sub(lambda m: m.group(1) + "[redacted]", text)
+    return SECRET_TOKEN.sub("[redacted]", text)
+
+
+def _format_source(source: Source) -> str:
+    hit = source.hit
+    where = hit.rel + (f", page {hit.page}" if hit.page else "") + (f", section: {hit.heading}" if hit.heading else "")
+    text = redact(hit.text if len(hit.text) <= MAX_SOURCE_CHARS else hit.text[:MAX_SOURCE_CHARS] + " …")
+    return f"[{source.number}] [{source.label}] {hit.title}\n({where})\n{text}"
+
+
+def build_messages(question: str, sources: list[Source], history: list[dict]) -> list[dict]:
+    messages = [{"role": "system", "content": PERSONA}]           # stable prefix, first, every turn
+    messages += history[-HISTORY_TURNS * 2:]                     # short memory for follow-ups
+    blocks, used = [], 0
+    for s in sources:                                            # sources arrive best-first
+        block = _format_source(s)
+        if blocks and used + len(block) > CONTEXT_BUDGET_CHARS:
+            break
+        blocks.append(block)
+        used += len(block)
+    body = "\n\n".join(blocks) or "(no sources found)"
+    messages.append({"role": "user", "content": f"SOURCES:\n\n{body}\n\nQUESTION: {question}"})
+    return messages
+
+
+def parse_citations(text: str, available: int) -> list[int]:
+    found = []
+    for group in re.findall(r"\[(\d+(?:\s*[,–-]\s*\d+)*)\]", text):
+        for n in re.split(r"\s*[,–-]\s*", group):
+            if n.isdigit() and 1 <= int(n) <= available and int(n) not in found:
+                found.append(int(n))
+    return found
+
+
+CLAUSE_REF = re.compile(r"\b(?:clause|section|paragraph|schedule)\s+(\d{1,2}(?:\.\d{1,2})?)", re.I)
+MAX_FOLLOWED = 2
+
+
+def follow_clause_references(store: Store, hits: list[Hit], limit: int = MAX_FOLLOWED) -> list[Hit]:
+    """Legal text points elsewhere ("save under Clause 50.4"). Fetch the clause it points to
+    from the same document, so the answer has the clause itself, not just the reference."""
+    have = {(h.sha256, h.heading) for h in hits}
+    extra: list[Hit] = []
+    for hit in hits[:4]:
+        for number in dict.fromkeys(CLAUSE_REF.findall(hit.text)):
+            if len(extra) >= limit:
+                return extra
+            safe = number.replace("'", "")
+            rows = (store.chunks.search().where(f"sha256 = '{hit.sha256}' AND (heading LIKE '%{safe} %' OR heading LIKE '%> {safe}%' "
+                                                f"OR text LIKE '### {safe} %' OR text LIKE '{safe} %')", prefilter=True)
+                    .select(["rel", "title", "heading", "page", "text", "authority", "era", "sha256"]).limit(1).to_list())
+            for row in rows:
+                if (row["sha256"], row["heading"]) in have:
+                    continue
+                have.add((row["sha256"], row["heading"]))
+                extra.append(Hit(row["rel"], row["title"], row["heading"], row["page"], row["text"], 0.0,
+                                 row["authority"], row["era"], hit.status, hit.superseded_by, row["sha256"]))
+    return extra
+
+
+SHORT_DOC_CHARS = 6000   # notes up to this size are read whole (most canonical_facts notes are 2-5k)
+SHORT_DOC_MAX_CHUNKS = 12
+
+
+def expand_short_documents(store: Store, hits: list[Hit]) -> list[Hit]:
+    """A short note (e.g. canonical_facts/transaction_fee.md) is better read whole than as one section:
+    the section that matched may not be the one that holds the answer."""
+    out, seen = [], set()
+    for hit in hits:
+        if hit.sha256 in seen:
+            continue
+        doc = store.doc(hit.sha256)
+        if doc and doc["n_chunks"] and doc["n_chunks"] > 1 and (doc["chars"] or 0) <= SHORT_DOC_CHARS:
+            rows = sorted(store.chunks.search().where(f"sha256 = '{hit.sha256}'", prefilter=True)
+                          .select(["chunk_index", "text", "heading"]).limit(SHORT_DOC_MAX_CHUNKS).to_list(), key=lambda r: r["chunk_index"])
+            whole = "\n\n".join((f"{r['heading'].split(' > ')[-1]}\n" if r["heading"] else "") + r["text"] for r in rows)[:SHORT_DOC_CHARS + 1500]
+            out.append(Hit(hit.rel, hit.title, "", hit.page, whole, hit.score, hit.authority, hit.era,
+                           hit.status, hit.superseded_by, hit.sha256, hit.last_reviewed))
+            seen.add(hit.sha256)
+        else:
+            out.append(hit)
+    return out
+
+
+def order_for_reading(hits: list[Hit], versions: dict) -> list[Hit]:
+    """The brain reads top to bottom: current official sources first, then the rest, out-of-date last.
+    Stable within each group, so relevance order is otherwise kept."""
+    def group(h: Hit) -> int:
+        status = versions.get(h.rel, {}).get("status", h.status)
+        if status in ("superseded", "near-copy") or versions.get(h.rel, {}).get("based_on_superseded"):
+            return 2
+        return 0 if is_official(h) and not _org(h) else 1
+    return sorted(hits, key=group)
+
+
+def short_label(label: str) -> str:
+    """The label for the screen: the long out-of-date explanation is for the brain."""
+    return label.split(". Its explanations")[0].replace("WRITTEN FROM AN OUT-OF-DATE SOURCE: ", "based on ")
+
+
+def top_folders(store: Store) -> list[str]:
+    return sorted({r[0] for r in store.db.execute("SELECT DISTINCT substr(rel, 1, instr(rel, '/') - 1) FROM files WHERE instr(rel, '/') > 0")})
+
+
+def ask(settings: Settings, question: str, history: list[dict] | None = None, store: Store | None = None,
+        on_token: Callable[[str], None] | None = None) -> Answer:
+    history = history or []
+    store = store or Store(settings.data_dir)
+    timings: dict[str, float] = {}
+
+    t0 = time.perf_counter()
+    p = plan(settings, question, history, top_folders(store))
+    timings["plan"] = time.perf_counter() - t0
+
+    if p.small_talk:
+        t1 = time.perf_counter()
+        text = _generate(settings, [{"role": "system", "content": SMALL_TALK_PERSONA}, {"role": "user", "content": question}], on_token, 120)
+        timings["think"] = time.perf_counter() - t1
+        return Answer(question, text, [], [], p, timings)
+
+    t1 = time.perf_counter()
+    hits = search(settings, p.standalone or question, k=SOURCES_K, store=store, extra_queries=p.queries, where=p.where())
+    timings["search"] = time.perf_counter() - t1
+    hits = expand_short_documents(store, hits)
+    hits += follow_clause_references(store, hits)
+    hits = order_for_reading(hits, registry.load(settings))
+    versions = registry.load(settings)
+    sources = [Source(i, h, label_for(h, versions, settings.root)) for i, h in enumerate(hits, start=1)]
+
+    t2 = time.perf_counter()
+    text = _generate(settings, build_messages(p.standalone or question, sources, history), on_token, 500)
+    timings["think"] = time.perf_counter() - t2
+    return Answer(question, text, sources, parse_citations(text, len(sources)), p, timings)
+
+
+def _generate(settings: Settings, messages: list[dict], on_token: Callable[[str], None] | None, max_tokens: int) -> str:
+    if on_token is None:
+        return llm.chat(settings, messages, max_tokens=max_tokens)
+    parts = []
+    for piece in llm.stream(settings, messages, max_tokens=max_tokens):
+        parts.append(piece)
+        on_token(piece)
+    text = "".join(parts).strip()
+    return text or llm.chat(settings, messages, max_tokens=max_tokens * 2)  # retry once if empty
+
+
+def strip_citations(text: str) -> str:
+    """For speech: '[2]' markers are for the screen, not the ear."""
+    return re.sub(r"\s*\[\d+(?:\s*[,–-]\s*\d+)*\]", "", text).strip()
