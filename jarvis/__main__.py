@@ -70,7 +70,108 @@ def search(query: str, k: int = typer.Option(8, help="Number of results."), root
     for i, hit in enumerate(run_search(settings, query, k), start=1):
         where = hit.rel + (f" · p{hit.page}" if hit.page else "") + (f" · {hit.heading}" if hit.heading else "")
         label = f" [dim]({hit.era or '-'}/{hit.authority})[/]" if hit.authority else ""
+        if hit.status:
+            label += f" [{'green' if hit.status == 'canonical' else 'yellow'}]{hit.status}[/]"
+            if hit.superseded_by:
+                label += f" [dim]→ {hit.superseded_by}[/]"
         console.print(f"[bold]{i}.[/] {hit.title}{label}\n   [cyan]{where}[/]\n   {hit.text[:220].replace(chr(10), ' ')}…\n")
+
+
+versions_app = typer.Typer(no_args_is_help=True, help="Find superseded versions and choose canonical documents (plan.md 6c).")
+app.add_typer(versions_app, name="versions")
+
+
+@versions_app.command("scan")
+def versions_scan(
+    root: Optional[str] = typer.Option(None),
+    notes: bool = typer.Option(False, "--notes", help="Summarise what changed between versions (local brain; cached)."),
+    all_notes: bool = typer.Option(False, "--all-notes", help="Change notes for every chain, not just key documents."),
+) -> None:
+    """Read-only: propose a canonical document for each group of versions."""
+    from jarvis.versions.scan import run_scan, write_proposal, summarise_copies
+    from jarvis.index.store import Store
+
+    settings = load_settings(root)
+    with console.status("Comparing documents"):
+        families, yaml_path, md_path = run_scan(settings)
+    if notes or all_notes:
+        from jarvis.versions.notes import add_change_notes
+
+        with console.status("Summarising changes between versions with the local brain"):
+            n = add_change_notes(settings, families, key_only=not all_notes)
+        write_proposal(settings, families, summarise_copies(Store(settings.data_dir)))
+        console.print(f"Change notes: {n} version pairs summarised (cached for next time)")
+    chains = sum(f.kind == "version-chain" for f in families)
+    by_conf = {c: sum(f.confidence == c for f in families) for c in ("high", "medium", "low")}
+    console.print(f"[bold]{len(families)} families[/]: {chains} version chains, {len(families) - chains} near-copy groups")
+    console.print(f"confidence: high {by_conf['high']} · medium {by_conf['medium']} · low {by_conf['low']}")
+    console.print(f"Review: {md_path}\nEdit actions in: {yaml_path}\nNothing was moved or changed.")
+
+
+@versions_app.command("accept")
+def versions_accept(root: Optional[str] = typer.Option(None)) -> None:
+    """Write the registry from the actions in proposal.yaml (no files are moved)."""
+    from jarvis.versions.registry import accept, registry_path
+
+    settings = load_settings(root)
+    counts = accept(settings)
+    console.print(f"Registry written: {registry_path(settings)}")
+    console.print(", ".join(f"{k.replace('_', ' ')} {v}" for k, v in counts.items()))
+
+
+@versions_app.command("apply")
+def versions_apply(
+    family: str = typer.Argument(..., help="Family id from the proposal (e.g. 969c8aee1c)."),
+    dry_run: bool = typer.Option(True, "--dry-run/--yes", help="Show the moves (default). Pass --yes to move files."),
+    root: Optional[str] = typer.Option(None),
+) -> None:
+    """Move one family's superseded files into _superseded/ folders (reversible)."""
+    from jarvis.versions.apply import apply as do_apply, plan_family, time_machine_warning
+
+    settings = load_settings(root)
+    plan = plan_family(settings, family)
+    console.print(f"[bold]{plan.subject}[/]  current: {plan.canonical}")
+    for m in plan.moves:
+        console.print(f"  move  {m.src}\n     →  {m.dst}")
+    for rel, reason in plan.skipped:
+        console.print(f"  [yellow]skip[/]  {rel} ({reason})")
+    for suggestion in plan.git_suggestions:
+        console.print(f"  [cyan]in a git repo, not moved; suggestion:[/] {suggestion}")
+    if not plan.moves:
+        console.print("Nothing to move.")
+        return
+    if dry_run:
+        console.print(f"\nDry run: nothing moved. To move these {len(plan.moves)} files: uv run jarvis versions apply {family} --yes")
+        return
+    warning = time_machine_warning()
+    if warning:
+        console.print(f"[yellow]{warning}[/]")
+    manifest = do_apply(settings, plan)
+    console.print(f"Moved {len(plan.moves)} files. Undo with: uv run jarvis versions undo {manifest}\nThen run: uv run jarvis index")
+
+
+@versions_app.command("undo")
+def versions_undo(manifest: str, root: Optional[str] = typer.Option(None)) -> None:
+    """Put back every file moved by one apply run."""
+    from jarvis.versions.apply import undo
+
+    settings = load_settings(root)
+    console.print(f"Restored {undo(settings, manifest)} files. Then run: uv run jarvis index")
+
+
+@app.command("eval")
+def evaluate(k: int = typer.Option(5, help="Count a hit if found in the top k."), root: Optional[str] = typer.Option(None)) -> None:
+    """Score retrieval against eval/golden.yaml."""
+    from jarvis.evaluate import run_eval
+
+    settings = load_settings(root)
+    results = run_eval(settings, k=k)
+    for r in results:
+        mark = "[green]✔[/]" if r.hit else "[red]✘[/]"
+        extra = "" if r.canonical_first is None else (" [green]canonical first[/]" if r.canonical_first else " [yellow]older version first[/]")
+        console.print(f"{mark} {r.id:<28} rank {r.rank or '-':<2} {r.seconds:.2f}s{extra}  [dim]{' | '.join(p.split('/')[-1][:30] for p in r.top[:3])}[/]")
+    hits = sum(r.hit for r in results)
+    console.print(f"\n[bold]retrieval hit@{k}: {hits}/{len(results)}[/]")
 
 
 def _print_report(report) -> None:

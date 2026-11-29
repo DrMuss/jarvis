@@ -400,6 +400,22 @@ Golden retrieval over the whole folder: **10/16 hit@5** (11/15 within `silvatree
 - Optional, later, per family: `jarvis versions apply --dry-run`, then apply, with a manifest and `undo`.
 - **Check:** the scan reports exact-copy groups and version chains. The fee schedule chain is ordered v7.1 → v7.3 draft → v7.3 CORRECTED, linked to its corrections log. `TermsUK`/`TermsCanada`/`TermsAustralia` are classed as **variants**, not versions. A dry run on one family followed by apply and undo leaves the folder byte-identical to where it started.
 
+**Phase 1b build notes (29 Nov 2026):**
+- Commands: `jarvis versions scan [--notes|--all-notes]`, `jarvis versions accept`, `jarvis versions apply <family> [--yes]`, `jarvis versions undo <manifest>`, and `jarvis eval`.
+- **First scan:** 88 families (42 version chains, 46 near-copy groups); confidence 51 high, 35 medium, 2 low. The scan takes about 5 s; change notes for the 14 key-document version pairs take about 30 s and are cached.
+- **Rules learned from the real folder:**
+  - Invoices, statements and receipts, and names that differ only in month or number, are a **series, not versions** (AWS bills, bank statements and generated invoices were being chained).
+  - Generic names (`README`, `CHANGELOG`) never pair.
+  - `silvatree-docs` Markdown is the source of truth even without `authority` frontmatter, per the repo's own README.
+  - Authority markers choose the canonical, but older versions are ordered by **version and date only** (a stale "canonical" v7.1 copy had outranked the newer v7.3 draft).
+  - A lower explicit version number is always superseded, even when the text is near-identical.
+  - The `_source` blob behind a canonical Markdown file is its **original**, not superseded.
+  - **Identical copies of the canonical are copies, never moved**, so snapshot trees like `PlanningExercise/` stay intact.
+- **Change notes** are checked against the files. The fee schedule v7.1 → v7.3 notes correctly list £30 → £20 and Band A £1,200 → £600, plus "Lifetime Status" and the TAE renaming. Pairs with little shared wording are labelled "Largely rewritten" rather than "no changes".
+- **Where `_superseded/` goes (refinement of 6c):** next to the canonical file, **unless the canonical is inside a git repo** (most key documents live in `silvatree-docs`). Then older files outside the repo get a `_superseded/` folder next to themselves, with a `HISTORY.md` pointing to the canonical. Files inside a git repo are never moved; Jarvis prints `git mv` suggestions.
+- **Retrieval uses the registry:** canonical ×1.3, superseded ×0.55, near-copy ×0.45, at most 3 results per family. Golden retrieval went from **10/16 → 14/16** hit@5, with equivalent sources (same document in another format, a copy, or the current version) counted as hits. Remaining misses: *cooling-off* (question wording vs clause wording) and the *Bartercard credit line* comparison, both for Phase 2.
+- **Status:** the 51 high-confidence families are accepted into the registry (ranking only). 37 medium/low families await your review in `~/silvatree/_jarvis/versions/proposal.md`. **No files have been moved.**
+
 ### Phase 2: Search and answer by text (`jarvis search`, `jarvis ask`)
 - `search` shows the ranked chunks (to judge retrieval on its own). `ask` returns a short answer with numbered citations.
 - Persona block: under 300 words, stable, placed first. Retrieved chunks and the question go last (so the KV cache can reuse the prefix). If the files do not cover the question, Jarvis says so plainly and never invents a source.

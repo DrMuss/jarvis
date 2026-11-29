@@ -88,6 +88,7 @@
     - transaction fee is charged on the full value at the standard rate
   expected_sources:
     - KB/silvatree/terms_and_conditions_v7.1.md
+    - silvatree-docs/company/legal/terms-and-conditions/terms-and-conditions.md   # the T&Cs hold the clause itself
     - KB/silvatree/canonical_facts/transaction_fee.md
   tests: clause-level retrieval from the long T&Cs (Clause 11.2)
 
@@ -100,6 +101,7 @@
     - full refund of the Joining Fee
   expected_sources:
     - KB/silvatree/terms_and_conditions_v7.1.md
+    - silvatree-docs/company/legal/terms-and-conditions/terms-and-conditions.md   # the T&Cs hold the clause itself
   tests: finding one small clause (50.4) inside a 20k-word document
 
 - id: wind-down
@@ -125,6 +127,7 @@
     - no way to top up the difference in cash; no interest on negative balances
   expected_sources:
     - KB/silvatree/canonical_facts/trading_headroom.md
+    - silvatree-docs/company/legal/terms-and-conditions/terms-and-conditions.md   # the T&Cs hold the clause itself
   tests: rule + options + negative statement
 
 - id: bbx-guarantee
