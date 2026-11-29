@@ -27,6 +27,14 @@ LOOP_SENTENCE = "The joining fee is two percent of declared expenses, with a min
 KNOWN_QUESTION = "What is the monthly platform fee?"
 
 
+HISTORY_WORDS = re.compile(r"\b(old|older|earlier|previous|previously|superseded|outdated|v7\.1|version 7\.1|was|were|used to|formerly|FAQ|before)\b", re.I)
+
+
+def _presents_as_current(sentence: str, figure: str) -> bool:
+    """True if a sentence states `figure` as today's value, not as history ("older documents said £30")."""
+    return figure in sentence and not HISTORY_WORDS.search(sentence)
+
+
 @dataclass
 class Result:
     status: str
@@ -149,7 +157,7 @@ class Preflight:
             problems.append("no citations")
         if "£20" not in answer.text:
             problems.append("current fee (£20, v7.3) not stated")
-        if re.search(r"£30\b[^.]*\b(current|now|is the)", answer.text):
+        if any(_presents_as_current(sentence, "£30") for sentence in re.split(r"(?<=[.!?])\s+", answer.text)):
             problems.append("states the superseded £30 as current")
         detail = f"{len(answer.sources)} sources, cited {answer.cited}, {sum(t.values()):.2f}s"
         self.record(FAIL if problems else PASS, "Answer: well-formed, cited, correct current fee", "; ".join(problems) or detail)

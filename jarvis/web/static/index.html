@@ -10,15 +10,37 @@
   <div id="stars" aria-hidden="true"></div>
   <div id="galaxy" aria-label="Galaxy of documents"></div>
 
+  <button id="jarvis-toggle" class="reactor" type="button" data-state="idle" title="Jarvis: brain, voice and health">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle class="r-halo" cx="60" cy="60" r="56"/>
+      <circle class="r-voice" cx="60" cy="60" r="56"/>
+      <g class="r-outer"><circle cx="60" cy="60" r="50" pathLength="100"/></g>
+      <g class="r-mid"><circle cx="60" cy="60" r="40" pathLength="100"/></g>
+      <g class="r-coils"></g>
+      <circle class="r-inner" cx="60" cy="60" r="22"/>
+      <circle class="r-core" cx="60" cy="60" r="13"/>
+    </svg>
+    <span class="r-name">JARVIS</span>
+    <span id="badge" class="r-model" title="Click to change"></span>
+    <span id="status" class="r-status">idle</span>
+  </button>
+
+  <aside id="side" aria-label="What's new and what needs your eye">
+    <section id="s-new">
+      <button class="s-head" type="button" aria-expanded="true"><span>What's new</span> <small id="s-new-when"></small></button>
+      <ol id="s-new-list" class="s-body"></ol>
+    </section>
+    <section id="s-eye">
+      <button class="s-head" type="button" aria-expanded="true"><span>Needs your eye</span> <small id="s-eye-count"></small></button>
+      <div id="s-eye-list" class="s-body"></div>
+    </section>
+  </aside>
+
   <header id="top">
-    <div class="brand">
-      <button id="jarvis-toggle" class="name" type="button" title="Jarvis: brain, voice and health">Jarvis</button>
-      <span id="status" class="pill" data-state="idle">idle</span>
-      <span id="badge" class="badge" title="Click Jarvis to change"></span>
-    </div>
     <div class="meta" id="meta">loading the galaxy…</div>
     <nav>
       <input id="find" type="search" placeholder="Find a document…" autocomplete="off" aria-label="Find a document">
+      <button id="recent-toggle" type="button" title="Jarvis's recent answers and their files">Answers</button>
       <button id="legend-toggle" type="button">Folders</button>
       <a href="/versions">Versions</a>
     </nav>
@@ -66,13 +88,16 @@
   </aside>
 
   <section id="answer" hidden aria-live="polite">
+    <button id="answer-close" type="button" aria-label="Close">×</button>
+    <select id="a-recent" hidden aria-label="Recent answers"></select>
     <div id="a-question"></div>
-    <div id="a-text"></div>
-    <div id="a-sources"></div>
-    <div id="a-timing"></div>
+    <ol id="a-files"></ol>
+    <div id="a-hint"></div>
+    <div id="a-receipt" class="receipt"></div>
   </section>
 
   <form id="ask" autocomplete="off">
+    <span id="scope" class="scope" hidden>about <b id="scope-title"></b><button id="scope-clear" type="button" aria-label="Ask about everything again" title="Ask about everything again">×</button></span>
     <input id="question" type="text" placeholder="Ask Jarvis about anything in the folder…" aria-label="Question">
     <label class="speak"><input id="speak" type="checkbox"> speak</label>
     <button type="submit">Ask</button>

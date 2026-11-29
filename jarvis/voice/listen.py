@@ -98,6 +98,21 @@ class Conversation:
         self.speculative: Future | None = None
         self.speculative_len = 0
         self.timings: list[dict] = []
+        self.scope = None          # (rel, title): the next question is answered from this file only ("focus on 2")
+        self._level_at = 0.0
+
+    LEVEL_EVERY_S = 0.08
+
+    def report_level(self, frame: np.ndarray) -> None:
+        """How loud you are, ~12 times a second, only while he is listening for a question (the page's ring follows it)."""
+        if self.ears.state not in ("awaiting", "capturing", "finishing") or self.ears.speaking:
+            return
+        now = time.perf_counter()
+        if now - self._level_at < self.LEVEL_EVERY_S:
+            return
+        self._level_at = now
+        rms = float(np.sqrt(np.mean(np.square(frame.astype(np.float32) / 32768.0)))) if len(frame) else 0.0
+        self.emit("level", level=round(min(1.0, 3.0 * rms ** 0.5), 2))
 
     # ---- events from the ears (main thread)
     def on_event(self, event: E.Event) -> None:
@@ -164,7 +179,8 @@ class Conversation:
             self.busy.clear()
 
     def _route(self, text: str) -> bool:
-        from jarvis.actions import open_file, parse_open
+        from jarvis.actions import open_file, parse_focus, parse_open, parse_read
+        from jarvis.answer import screen_files
 
         lowered = text.lower().strip(" .!?")
         if E.is_stop(text) or lowered in {"never mind", "nevermind", "cancel", "forget it"}:
@@ -194,21 +210,52 @@ class Conversation:
             self._say_line(receipt["message"] if receipt["ok"] else receipt["message"])
             self.emit("brain", model=self.settings.brain_model)
             return True
-        command = parse_open(text)
-        if command is not None:
-            number, reveal = command
-            if not self.last_answer or not self.last_answer.sources:
-                self._say_line("There is nothing to open yet, sir.")
+        command, read, focus = parse_open(text), parse_read(text), parse_focus(text)
+        if command is not None or read is not None or focus is not None:
+            number = (command or read or focus)[0]
+            files = screen_files(self.last_answer) if self.last_answer else []
+            if not files:
+                self._say_line(f"There is nothing to {'open' if command else 'read' if read else 'focus on'} yet, sir.")
                 return True
-            number = (self.last_answer.cited or [1])[0] if number is None else (len(self.last_answer.sources) if number == -1 else number)
-            source = next((s for s in self.last_answer.sources if s.number == number), None)
-            receipt = open_file(self.settings, source.hit.rel, reveal=reveal) if source else None
-            self._say_line(receipt.message if receipt else f"There is no source {number}, sir.")
+            index = 1 if number is None else (len(files) if number == -1 else number)
+            source = files[index - 1] if 1 <= index <= len(files) else None
+            if source is None:
+                self._say_line(f"There is no file {index}, sir.")
+            elif command is not None:
+                self._say_line(open_file(self.settings, source.hit.rel, reveal=command[1]).message)
+            elif focus is not None:
+                self.scope = (source.hit.rel, source.hit.title)
+                self.emit("scope", rel=source.hit.rel, title=source.hit.title)
+                self._say_line(f"Very well. Your next question is about {source.hit.title} alone.")
+                self.control.put(lambda ears: ears.listen_for_follow_up(FOLLOW_UP_MS))
+            else:
+                self._read_aloud(source.source)
             return True
         return False
 
+    def _read_aloud(self, source) -> None:
+        """Read the passage that matched; 'stop' (barge-in) cuts it short like any answer."""
+        from jarvis.answer import readable
+        from jarvis.voice.speech_text import pack, sentences, speakable
+        from jarvis.voice.tts import Speaker
+
+        text = readable(source.hit)
+        console.print(f"[dim]● reading {source.hit.rel}[/]")
+        if not self.voice_on:
+            console.print(text)
+            return
+        speaker = Speaker(self.voice, mute=self.mute)
+        self.speaker, self.ears.speaking = speaker, True
+        self.emit("status", state="speaking")
+        for chunk in pack(sentences(speakable(f"From {source.hit.title}. {text}"))):
+            self.ears.speaking_text = chunk
+            speaker.say(chunk)
+        speaker.finish(timeout=300)
+        self.ears.speaking, self.ears.speaking_text, self.speaker = False, "", None
+        self.emit("status", state="follow-up")
+
     def _answer(self, question: str, speech_end: float, heard_at: float) -> None:
-        from jarvis.answer import ask
+        from jarvis.answer import ask, for_history
         from jarvis.voice.speech_text import FIRST_CHUNK_MIN, StreamPacker
         from jarvis.voice.tts import Speaker
 
@@ -226,18 +273,23 @@ class Conversation:
                 self.ears.speaking_text = chunk
                 speaker.say(chunk)
 
-        answer = ask(self.settings, question, history=self.history, store=self.store, on_token=on_token)
+        scope, self.scope = self.scope, None
+        if scope:
+            console.print(f"[dim]● answering from {scope[0]} only[/]")
+            self.emit("scope", rel=None, title=None)
+        answer = ask(self.settings, question, history=self.history, store=self.store, on_token=on_token,
+                     only_rel=scope[0] if scope else None)
         console.print()
         for chunk in packer.flush():
             speaker.say(chunk)
-        self.emit("answer", **answer_payload(answer))
+        self.emit("answer", **answer_payload(answer, self.settings, self.store))
         self.emit("status", state="speaking")
         stats = speaker.finish()
         self.ears.speaking, self.ears.speaking_text, self.speaker = False, "", None
         self.emit("status", state="follow-up")
         self.last_answer = answer
         self.history += [{"role": "user", "content": answer.plan.standalone if answer.plan else question},
-                         {"role": "assistant", "content": answer.text}]
+                         {"role": "assistant", "content": for_history(answer.text)}]
         cited = [s for s in answer.sources if s.number in answer.cited][:3]
         for s in cited:
             console.print(f"  [dim][{s.number}] {s.hit.title} · {s.hit.rel}[/]")
@@ -262,9 +314,22 @@ class Conversation:
         self.ears.speaking, self.ears.speaking_text = False, ""
 
 
-def answer_payload(answer) -> dict:
-    """What the companion page needs to show an answer and fly to its sources."""
-    from jarvis.answer import short_label
+def answer_payload(answer, settings=None, store=None) -> dict:
+    """What the companion page needs to show an answer and fly to its sources. With settings and store,
+    each file's line is its stored summary; otherwise the first sentence of the passage that matched."""
+    from jarvis.answer import about, readable, screen_files, short_label
+
+    def line(hit) -> str:
+        if settings is not None and store is not None:
+            from jarvis.summaries import summary_for
+
+            stored = summary_for(settings, store, hit.sha256)
+            if stored:
+                return stored
+        return about(hit)
+
+    def brief(s) -> dict:
+        return {"title": s.hit.title, "rel": s.hit.rel, "sha": s.hit.sha256, "label": short_label(s.label)}
 
     return {
         "question": answer.question,
@@ -272,6 +337,12 @@ def answer_payload(answer) -> dict:
         "cited": answer.cited,
         "sources": [{"number": s.number, "title": s.hit.title, "rel": s.hit.rel, "sha": s.hit.sha256, "page": s.hit.page,
                      "label": short_label(s.label)} for s in answer.sources],
+        # what the page shows: one numbered link per file (and per version family), most relevant first;
+        # "open 2" / "read 2" use these numbers
+        "files": [{"n": i, **brief(f.source), "page": f.hit.page, "about": line(f.hit), "match": about(f.hit),
+                   "cited": f.source.number in answer.cited, "current": f.current,
+                   "versions": [brief(v) for v in f.versions], "read": readable(f.hit)}
+                  for i, f in enumerate(screen_files(answer), 1)],
         "seconds": {k: round(v, 2) for k, v in answer.seconds.items()},
     }
 
@@ -286,6 +357,10 @@ def run(settings, voice, mute: bool = False, file: Path | None = None, tail_s: f
         _speaker_tip()
         threading.Thread(target=_keyboard, args=(conversation,), daemon=True).start()
     console.print("[bold]● listening.[/] Say [bold]“Hey Jarvis”[/], then your question, or press [bold]Enter[/] to talk. Ctrl+C to quit.")
+    if not file:
+        from jarvis.brain.persona import greeting
+
+        conversation._say_line(greeting())          # the one guaranteed "sir"
     conversation.emit("status", state="asleep")
     try:
         while stop is None or not stop.is_set():
@@ -297,6 +372,7 @@ def run(settings, voice, mute: bool = False, file: Path | None = None, tail_s: f
                 if os.environ.get("JARVIS_DEBUG_EARS"):
                     console.print(f"[magenta]  ears t={conversation.ears.clock_ms / 1000:6.2f}s control applied → state {conversation.ears.state}, "
                                   f"timeout {conversation.ears._timeout_ms}, said_yes {conversation.ears._said_yes}[/]")
+            conversation.report_level(frame)
             for event in conversation.ears.process(frame):
                 conversation.on_event(event)
     except KeyboardInterrupt:

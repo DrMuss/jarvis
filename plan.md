@@ -539,6 +539,17 @@ Adapted from PDF Prompt 08: run a full turn (STT → search → LLM → TTS) whi
 - **Latency note:** first word measured 0.74–0.87 s when run alone, 2.6–3.0 s straight after another heavy job (contention). The search model now stays loaded like the brain (`keep_alive=-1`), removing a 1–2 s reload on the first question after 30 idle minutes.
 - Drill re-run after these changes: PASS (315 observations, all 127.0.0.1). Preflight 20/20. Tests 42.
 
+### Character update (29 Nov 2026, at your request): dry wit, "sir" only at the start
+- **Design: a separate aside + plain facts.** Jarvis's opening line is written by a separate small request (`ASIDE_PROMPT`, `make_aside()`). It sees **only the question, never the sources**, starts in parallel with the search, and is discarded if it contains digits, £, %, a citation or a stock opener. The facts then come from the best-scoring persona, told to answer plainly with no joke and no "sir".
+- **"Sir":** in the spoken greeting when `jarvis listen` starts (`greeting()`, time of day, five dry variants) and at most once in the first answer of a conversation (a `[FIRST TURN]` marker after the cached persona prefix). Never afterwards.
+- **History** keeps only the facts of earlier answers (`for_history()`), so Jarvis doesn't copy his own previous openers.
+- **Measured (17 golden questions, 3 rounds each, alternating, same conditions):**
+  - Wit written into the main persona: accuracy dropped to 13–14 (from 14–16), and 25–36 of 51 answers opened "One…". Banning "One" made it **more** frequent. Removed.
+  - **Aside + plain facts: 14, 16, 15 core-correct (previous persona 13, 13, 14 in the same run), 0 of 51 opening "One", "sir" once in 12-turn conversations.** First word unchanged (~1.06 s warm): the aside is written while Jarvis searches.
+  - Example asides: "The Trading Headroom limit, a boundary drawn with all the permanence of a chalk line in a thunderstorm." · "Late fees: the only part of the contract that seems to grow with genuine enthusiasm."
+  - Known limit: the aside can misread the subject (one called the SILVA wind-down "a retirement fund"). It carries no facts, so the answer stays correct.
+- **Preflight fix:** the £30 check is now sentence-aware (it fails only if £30 is stated as current, not when it's mentioned as the old figure); a false alarm was spotted by the other session.
+
 ### Phase 7: Optional extras (pick later)
 1. **"Remember that…"** writes one `.md` per note to `<root>/_jarvis/captures/` (timestamp + author in the name, frontmatter as in 6b) and indexes it immediately, so the next question can find it. **"Note to self…"** writes to the local `personal-notes/`. Both confirm with a receipt and never fail silently. (Could be promoted earlier if you want it sooner.)
 2. **OCR** for scanned PDFs via `ocrmac` (Apple Vision, local).

@@ -26,7 +26,7 @@ async function init() {
   data = galaxy;
   for (const n of data.nodes) { bySha.set(n.sha, n); byRel.set(n.rel, n); for (const c of n.copies) byRel.set(c, n); neighbours.set(n.id, new Set()); }
   for (const l of data.links) { neighbours.get(l.source).add(l.target); neighbours.get(l.target).add(l.source); }
-  $("meta").textContent = `${data.nodes.length.toLocaleString()} documents · ${status.chunks.toLocaleString()} passages · ${status.brain}` +
+  $("meta").textContent = `${data.nodes.length.toLocaleString()} documents · ${status.chunks.toLocaleString()} passages` +
     ` · ${status.listening ? "listening for “Hey Jarvis”" : "voice loop off (jarvis serve --listen)"} · ${status.root}`;
   $("speak").checked = !MUTED_TAB && !status.muted_by_default;
   $("speak").disabled = MUTED_TAB;
@@ -126,11 +126,15 @@ function showPanel(n) {
   for (const a of $("p-extra").querySelectorAll("a[data-rel]")) a.onclick = () => focusNode(byRel.get(a.dataset.rel), true);
 }
 
-async function openFile(rel, reveal) {
+async function openFile(rel, reveal, receipt = "p-receipt") {
   const r = await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rel, reveal }) });
   const body = await r.json();
-  $("p-receipt").textContent = body.message;                         // a receipt, never a claim
-  $("p-receipt").className = body.ok ? "receipt" : "receipt bad";
+  showReceipt(receipt, body);                                        // a receipt, never a claim
+}
+
+function showReceipt(id, body) {
+  $(id).textContent = body.message || body.error || "";
+  $(id).className = body.ok ? "receipt" : "receipt bad";
 }
 
 // ------------------------------------------------------------------ legend and find
@@ -152,28 +156,142 @@ function buildLegend() {
 }
 
 // ------------------------------------------------------------------ answers (typed and spoken)
-function setStatus(state) { $("status").dataset.state = state; $("status").textContent = state === "asleep" ? "say “Hey Jarvis”" : state === "loading" ? "one moment…" : state; }
+// Jarvis's words are spoken, not printed (they would cover the galaxy): the page shows what he
+// heard and numbered links to the files, most relevant first. "open 2" / "read 2" use the same numbers.
+const STATUS_TEXT = { asleep: "say “Hey Jarvis”", loading: "one moment…", awake: "listening", "follow-up": "go on…" };
+function setStatus(state) {
+  $("jarvis-toggle").dataset.state = state;
+  $("status").textContent = STATUS_TEXT[state] || state;
+  if (["idle", "asleep", "follow-up"].includes(state)) resetReadButton();
+  if (!["awake", "follow-up"].includes(state)) setLevel(0);
+}
+
+// the ring follows your voice while he listens (level events from the voice loop, ~12 a second)
+let levelTimer = null;
+function setLevel(level) {
+  $("jarvis-toggle").style.setProperty("--level", String(level));
+  clearTimeout(levelTimer);
+  if (level > 0) levelTimer = setTimeout(() => setLevel(0), 400);
+}
+
+// recent answers: kept in this browser only (a convenience; nothing depends on it)
+const RECENT_KEY = "jarvis.recent", RECENT_MAX = 10;
+let recent = [], viewing = 0;
+try { recent = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch { recent = []; }
+function saveRecent() { try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent)); } catch { /* private window */ } }
+
+function remember(a, origin, about) {
+  if (!(a.files || []).length) return;
+  recent.unshift({ question: a.question, origin, about, at: Date.now(), files: a.files });
+  recent = recent.slice(0, RECENT_MAX);
+  viewing = 0;
+  saveRecent();
+}
+
+function renderRecentPicker() {
+  const picker = $("a-recent");
+  picker.hidden = recent.length < 2;
+  picker.innerHTML = recent.map((r, i) =>
+    `<option value="${i}" ${i === viewing ? "selected" : ""}>${r.origin === "voice" ? "🎙 " : ""}${i === 0 ? "Latest: " : ""}${esc(r.question.slice(0, 70))}${r.about ? " (about " + esc(r.about) + ")" : ""}</option>`).join("");
+}
+$("a-recent").onchange = () => showRecent(Number($("a-recent").value));
+$("recent-toggle").onclick = () => {
+  if (!$("answer").hidden) { $("answer").hidden = true; return; }
+  if (recent.length) showRecent(viewing);
+  else { $("answer").hidden = false; $("a-question").textContent = "No answers yet: ask Jarvis something."; $("a-files").innerHTML = ""; $("a-hint").textContent = ""; }
+};
+
+function showRecent(i) {
+  viewing = i;
+  const r = recent[i];
+  renderFiles({ question: r.question, files: r.files }, r.origin, i !== 0, r.about);
+}
 
 function startAnswer(question, origin) {
   $("answer").hidden = false;
+  $("a-recent").hidden = true;
+  $("a-question").hidden = false;
   $("a-question").textContent = (origin === "voice" ? "🎙 " : "") + question;
-  $("a-text").textContent = "";
-  $("a-sources").innerHTML = "";
-  $("a-timing").textContent = "";
+  $("a-files").innerHTML = "";
+  $("a-hint").textContent = "";
+  $("a-receipt").textContent = "";
 }
 
-function finishAnswer(a) {
-  $("a-text").textContent = a.text;
-  const cited = new Set(a.cited);
-  $("a-sources").innerHTML = a.sources.map((s) =>
-    `<div class="source ${cited.has(s.number) ? "cited" : ""}" data-sha="${esc(s.sha)}" data-rel="${esc(s.rel)}"><b>[${s.number}]</b> ${esc(s.title)} · ${esc(s.rel)}${s.page ? " · p" + s.page : ""} <i>${esc(s.label)}</i></div>`).join("");
-  for (const el of $("a-sources").querySelectorAll(".source")) el.onclick = () => { const n = bySha.get(el.dataset.sha) || byRel.get(el.dataset.rel); if (n) focusNode(n, true); };
-  const t = a.seconds || {};
-  $("a-timing").textContent = Object.entries(t).map(([k, v]) => `${k} ${v}s`).join(" · ");
+function nodeFor(f) { return bySha.get(f.sha) || byRel.get(f.rel); }
+function titleFor(rel) { const n = byRel.get(rel); return n ? n.title : rel.split("/").pop(); }
+
+function finishAnswer(a, origin, about) {
+  if (!(a.files || []).length) { $("answer").hidden = true; return; }       // small talk: nothing to show
+  remember(a, origin, about);
+  renderFiles(a, origin, false, about);
   // make the answer prove itself: fly to the source, or light the cluster when it drew on several
-  const nodes = [...new Set(a.sources.filter((s) => cited.has(s.number)).map((s) => bySha.get(s.sha) || byRel.get(s.rel)).filter(Boolean))];
+  const nodes = [...new Set(a.files.filter((f) => f.cited).map(nodeFor).filter(Boolean))];
   if (nodes.length >= 4) lightCluster(nodes);
   else if (nodes.length) focusNode(nodes[0], true);
+}
+
+function renderFiles(a, origin, earlier, about) {
+  const files = a.files;
+  $("answer").hidden = false;
+  $("a-question").textContent = (origin === "voice" ? "🎙 " : "") + a.question + (about ? `  (about ${about})` : "");
+  $("a-receipt").textContent = "";
+  renderRecentPicker();
+  $("a-question").hidden = !$("a-recent").hidden;              // the picker already shows the question
+  $("a-files").innerHTML = files.map((f) => `
+    <li class="file ${f.cited ? "cited" : ""}" data-rel="${esc(f.rel)}">
+      <span class="f-n">${f.n}</span>
+      <div class="f-body">
+        <a class="f-title" href="#" data-open="${esc(f.rel)}" title="Open ${esc(f.rel)}">${esc(f.title)}</a>
+        <div class="f-about">${esc(f.about)}</div>
+        ${f.match && f.match !== f.about ? `<div class="f-match" title="The passage that matched your question">“${esc(f.match)}”</div>` : ""}
+        <div class="f-path">${esc(f.rel)}${f.page ? " · p" + f.page : ""}${f.label ? " · <i>" + esc(f.label) + "</i>" : ""}</div>
+        ${f.current ? `<div class="f-current">Current version: <a href="#" data-open="${esc(f.current)}">${esc(titleFor(f.current))}</a></div>` : ""}
+        ${(f.versions || []).length ? `
+          <details class="f-versions"><summary>${f.versions.length} other version${f.versions.length === 1 ? "" : "s"} or cop${f.versions.length === 1 ? "y" : "ies"}</summary>
+            ${f.versions.map((v) => `<div><a href="#" data-open="${esc(v.rel)}" title="Open ${esc(v.rel)}">${esc(v.title)}</a>
+              <span class="f-path">${esc(v.rel)}${v.label ? " · <i>" + esc(v.label) + "</i>" : ""}</span></div>`).join("")}
+          </details>` : ""}
+      </div>
+      <div class="f-actions">
+        <button type="button" data-act="read" title="Jarvis reads the matching passage aloud">Read</button>
+        <button type="button" data-act="ask" title="Ask your next question about this file only">Ask</button>
+        <button type="button" data-act="locate" title="Show it in the galaxy">Find</button>
+      </div>
+    </li>`).join("");
+  for (const link of $("a-files").querySelectorAll("a[data-open]")) link.onclick = (e) => { e.preventDefault(); openFile(link.dataset.open, false, "a-receipt"); };
+  for (const li of $("a-files").querySelectorAll("li.file")) {
+    const f = files.find((x) => x.rel === li.dataset.rel);
+    li.querySelector('[data-act="read"]').onclick = (e) => readFile(f, e.currentTarget);
+    li.querySelector('[data-act="ask"]').onclick = () => setScope(f.rel, f.title);
+    li.querySelector('[data-act="locate"]').onclick = () => { const n = nodeFor(f); if (n) focusNode(n, true); };
+  }
+  $("a-hint").textContent = earlier
+    ? "An earlier answer: spoken numbers (“open 2”) refer to the latest one."
+    : `Click a name to open it, or say “open ${files.length > 1 ? 2 : 1}”, “read it” or “focus on 1”.`;
+}
+
+// "ask about this file": the typed questions that follow are answered from that file only, until ×
+let scope = null;
+function setScope(rel, title) {
+  scope = rel ? { rel, title } : null;
+  $("scope").hidden = !scope;
+  $("scope-title").textContent = scope ? title : "";
+  $("question").placeholder = scope ? `Ask about ${title}…` : "Ask Jarvis about anything in the folder…";
+  if (scope) $("question").focus();
+}
+$("scope-clear").onclick = () => setScope(null);
+
+let readingButton = null;
+function resetReadButton() { if (readingButton) { readingButton.textContent = "Read"; readingButton.classList.remove("on"); readingButton = null; } }
+
+async function readFile(f, button) {
+  const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+  if (button === readingButton) { showReceipt("a-receipt", await post("/api/read/stop", {})); resetReadButton(); return; }
+  if (MUTED_TAB) { showReceipt("a-receipt", { ok: false, message: "This tab is muted (?mute=1)." }); return; }
+  resetReadButton();
+  const body = await post("/api/read", { rel: f.rel });
+  showReceipt("a-receipt", body);
+  if (body.ok) { readingButton = button; button.textContent = "Stop"; button.classList.add("on"); }
 }
 
 $("ask").addEventListener("submit", async (e) => {
@@ -182,9 +300,12 @@ $("ask").addEventListener("submit", async (e) => {
   if (!question) return;
   $("question").value = "";
   startAnswer(question, "typed");
+  const about = scope ? scope.title : null;
+  if (about) $("a-question").textContent = `${question}  (about ${about})`;
   setStatus("thinking");
   const response = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, speak: $("speak").checked && !MUTED_TAB }) });
+    body: JSON.stringify({ question, speak: $("speak").checked && !MUTED_TAB, rel: scope ? scope.rel : null }) });
+  if (!response.ok) { showReceipt("a-receipt", await response.json()); setStatus("idle"); return; }
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = "";
   for (;;) {
@@ -195,8 +316,7 @@ $("ask").addEventListener("submit", async (e) => {
     while ((cut = buffer.indexOf("\n\n")) >= 0) {
       const line = buffer.slice(0, cut).replace(/^data: /, ""); buffer = buffer.slice(cut + 2);
       const msg = JSON.parse(line);
-      if (msg.kind === "token") $("a-text").textContent += msg.text;
-      if (msg.kind === "answer") finishAnswer(msg);
+      if (msg.kind === "answer") finishAnswer(msg, "typed", about);
     }
   }
   setStatus("idle");
@@ -204,14 +324,14 @@ $("ask").addEventListener("submit", async (e) => {
 
 // live events from the voice loop (jarvis serve --listen)
 const events = new EventSource("/api/events");
-let voiceTurn = false;
 events.onmessage = (e) => {
   const msg = JSON.parse(e.data);
-  if (msg.kind === "status") { setStatus(msg.state); if (msg.state === "thinking" && msg.source !== "typed") { voiceTurn = true; startAnswer(msg.question, "voice"); } }
+  if (msg.kind === "status") { setStatus(msg.state); if (msg.state === "thinking" && msg.source !== "typed") startAnswer(msg.question, "voice"); }
+  if (msg.kind === "level") setLevel(msg.level);
   if (msg.kind === "heard") $("a-question").textContent = "🎙 " + msg.text;
-  if (msg.kind === "token" && voiceTurn) $("a-text").textContent += msg.text;
-  if (msg.kind === "answer" && msg.source !== "typed") { voiceTurn = false; finishAnswer(msg); }
-  if (msg.kind === "stopped") $("a-timing").textContent = "stopped";
+  if (msg.kind === "answer" && msg.source !== "typed") finishAnswer(msg, "voice");
+  if (msg.kind === "stopped") $("a-receipt").textContent = "stopped";
+  if (msg.kind === "scope") $("a-hint").textContent = msg.rel ? `🎙 Your next spoken question is about ${msg.title} only.` : "";
 };
 
 // ------------------------------------------------------------------ the Jarvis panel: brain, voice, ears, health
@@ -220,7 +340,8 @@ let shown = { brain: null, voice: null };
 function setBadge(brain, voice) {
   const changed = shown.brain !== null && (shown.brain !== brain || shown.voice !== voice);
   shown = { brain, voice };
-  $("badge").textContent = `brain ${brain} · voice ${voice.split("_")[1] || voice}`;
+  $("badge").textContent = brain;
+  $("badge").title = `thinking with ${brain} · speaking as ${voice.split("_")[1] || voice} · click to change`;
   if (changed) { $("badge").classList.add("flash"); setTimeout(() => $("badge").classList.remove("flash"), 5000); }  // only when it really changed
 }
 
@@ -276,5 +397,73 @@ $("jarvis-close").onclick = () => ($("jarvis").hidden = true);
 events.addEventListener("message", (e) => { const msg = JSON.parse(e.data); if (msg.kind === "brain" || msg.kind === "voice") loadJarvis(); });
 loadJarvis();
 
+// ------------------------------------------------------------------ the left-hand panel: what's new, needs your eye
+// "Since your last visit" is remembered in this browser only: a visit is a session with no 30-minute gap.
+const VISIT_KEY = "jarvis.visit", VISIT_GAP_MS = 30 * 60 * 1000;
+let visit = { since: null, lastSeen: null };
+try { visit = { ...visit, ...JSON.parse(localStorage.getItem(VISIT_KEY) || "{}") }; } catch { /* private window */ }
+if (visit.lastSeen && Date.now() - visit.lastSeen > VISIT_GAP_MS) visit.since = visit.lastSeen;
+function touchVisit() { visit.lastSeen = Date.now(); try { localStorage.setItem(VISIT_KEY, JSON.stringify(visit)); } catch { /* ignore */ } }
+touchVisit();
+setInterval(touchVisit, 5 * 60 * 1000);
+
+function ago(seconds) {
+  const s = Math.max(0, Date.now() / 1000 - seconds);
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  if (s < 86400 * 45) return `${Math.round(s / 86400)} days ago`;
+  return new Date(seconds * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+async function loadOverview(fresh = false) {
+  let o;
+  try { o = await fetch("/api/overview" + (fresh ? "?fresh=1" : "")).then((r) => r.json()); } catch { return; }
+  if (!o.changes) return;
+  const since = visit.since ? visit.since / 1000 : null;
+  const newCount = since ? o.changes.filter((c) => c.modified > since).length : 0;
+  $("s-new-when").textContent = since ? (newCount ? `${newCount} since your last visit` : `nothing since ${ago(since)}`) : "latest changes";
+  $("s-new-list").innerHTML = o.changes.map((c) => `
+    <li class="${since && c.modified > since ? "fresh" : ""}">
+      <a href="#" data-rel="${esc(c.rel)}" data-sha="${esc(c.sha)}" title="${esc(c.rel)}">${esc(c.title)}</a>
+      <div class="s-meta">${ago(c.modified)}${c.others ? ` · +${c.others} other version${c.others === 1 ? "" : "s"}` : ""}</div>
+      ${c.about ? `<div class="s-about">${esc(c.about)}</div>` : ""}
+    </li>`).join("");
+  for (const a of $("s-new-list").querySelectorAll("a[data-rel]")) a.onclick = (e) => {
+    e.preventDefault();
+    const n = bySha.get(a.dataset.sha) || byRel.get(a.dataset.rel);
+    if (n) focusNode(n, true); else openFile(a.dataset.rel, false, "a-receipt");
+  };
+
+  const e = o.eye, items = [];
+  const disk = e.unindexed.added + e.unindexed.changed + e.unindexed.removed;
+  if (e.versions_to_review) items.push(`<a href="/versions">${e.versions_to_review} version group${e.versions_to_review === 1 ? "" : "s"} to review</a>`);
+  if (disk) items.push(`${disk} file${disk === 1 ? "" : "s"} changed on disk since the last index ` +
+    `<span class="s-meta">(${[e.unindexed.added && e.unindexed.added + " new", e.unindexed.changed && e.unindexed.changed + " edited", e.unindexed.removed && e.unindexed.removed + " removed"].filter(Boolean).join(", ")})</span>` +
+    `<div class="s-meta">run <code>uv run jarvis index</code></div>`);
+  if (e.without_summary) items.push(`${e.without_summary.toLocaleString()} file${e.without_summary === 1 ? "" : "s"} without a one-line summary<div class="s-meta">run <code>uv run jarvis summarize</code></div>`);
+  if (e.preflight_failures) items.push(`<span class="warn">Preflight: ${e.preflight_failures} failing check${e.preflight_failures === 1 ? "" : "s"}</span>`);
+  if (e.drill_passed === false) items.push(`<span class="warn">Wi-Fi drill failed: something left this Mac</span>`);
+  $("s-eye-count").textContent = items.length ? String(items.length) : "all clear";
+  $("s-eye-list").innerHTML = items.map((i) => `<div class="s-item">${i}</div>`).join("") +
+    `<div class="s-meta">${e.indexed_at ? "Indexed " + ago(e.indexed_at) : "Never indexed"} · checked ${ago(o.at)}</div>`;
+}
+
+// the side panel steps aside while a document's details are open there; each section folds on a click of its heading
+function layoutSide() { $("side").hidden = !$("panel").hidden; }
+for (const id of ["s-new", "s-eye"]) $(id).querySelector(".s-head").onclick = () => {
+  const folded = $(id).classList.toggle("folded");
+  $(id).querySelector(".s-head").setAttribute("aria-expanded", String(!folded));
+};
+new MutationObserver(layoutSide).observe($("panel"), { attributes: true, attributeFilter: ["hidden"] });
+layoutSide();
+loadOverview();
+setInterval(loadOverview, 5 * 60 * 1000);
+
 $("panel-close").onclick = clearFocus;
+$("answer-close").onclick = () => ($("answer").hidden = true);
+
+// the reactor's coils: ten segments around the inner ring
+$("jarvis-toggle").querySelector(".r-coils").innerHTML = Array.from({ length: 10 }, (_, i) =>
+  `<rect x="57" y="25" width="6" height="9" rx="1.5" transform="rotate(${i * 36} 60 60)"/>`).join("");
 init().catch((err) => { $("meta").textContent = "Could not load the galaxy: " + err; });

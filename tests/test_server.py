@@ -84,3 +84,37 @@ def test_pick_by_word_and_voice_accents(tmp_path):
     from jarvis.voice.tts import Voice
     assert describe_voice("bm_george") == "George · British male" and describe_voice("af_heart") == "Heart · American female"
     assert Voice(tmp_path, voice="bf_emma").lang == "b" and Voice(tmp_path, voice="am_adam").lang == "a"
+
+
+def test_read_aloud_only_last_answer_files_and_passages_stay_server_side():
+    hub = Hub.__new__(Hub)
+    hub.readable = {}
+    page = hub.for_page({"files": [{"n": 1, "rel": "a.md", "title": "A", "read": "The passage."}]})
+    assert "read" not in page["files"][0], "the page gets links, not passages"
+    hub.for_page(page)                                     # the same answer re-emitted without passages
+    assert hub.readable == {"a.md": "From A. The passage."}
+
+
+def test_read_is_guarded(server):
+    origin = {"Origin": server, "Content-Type": "application/json"}
+    status, body = call(server + "/api/read", "POST", origin, {"rel": "../../etc/passwd"})
+    assert status == 400 and b"recent answers" in body
+    assert call(server + "/api/read", "POST", {"Content-Type": "application/json"}, {"rel": "x"})[0] == 403
+    status, body = call(server + "/api/read/stop", "POST", origin, {})
+    assert status == 200
+
+
+def test_overview_on_an_empty_folder(server):
+    status, body = call(server + "/api/overview")
+    data = json.loads(body)
+    assert status == 200 and data["changes"] == []
+    assert data["eye"]["unindexed"] == {"added": 0, "changed": 0, "removed": 0} and data["eye"]["indexed_at"] is None
+
+
+def test_versions_waiting_for_review(tmp_path):
+    from jarvis.overview import versions_to_review
+    settings = Settings(root=tmp_path)
+    (settings.jarvis_dir / "versions").mkdir(parents=True)
+    (settings.jarvis_dir / "versions" / "proposal.yaml").write_text(
+        "families:\n- {id: a, action: review}\n- {id: b, action: accept}\n- {id: c}\n")
+    assert versions_to_review(settings) == 2

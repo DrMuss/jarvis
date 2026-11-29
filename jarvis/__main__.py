@@ -42,6 +42,45 @@ def index(
         console.print(f"[red bold]Refused:[/] {exc}")
         raise typer.Exit(2)
     _print_report(report)
+    if not no_cards:
+        _summaries_after_index(settings)
+
+
+AUTO_SUMMARIES = 25   # a routine re-index summarises its few new files; a first index leaves the bulk to `jarvis summarize`
+
+
+def _summaries_after_index(settings) -> None:
+    from jarvis.index.store import Store
+    from jarvis.summaries import pending, summarize
+
+    waiting = len(pending(settings, Store(settings.data_dir)))
+    if not waiting:
+        return
+    if waiting > AUTO_SUMMARIES:
+        console.print(f"[dim]{waiting} documents have no one-line summary yet: run [bold]uv run jarvis summarize[/] "
+                      f"(about {max(1, waiting * 3 // 60)} min; resumable).[/]")
+        return
+    result = summarize(settings)
+    console.print(f"[dim]Summaries: {result['written']} written, {result['failed']} failed.[/]")
+
+
+@app.command()
+def summarize(
+    root: Optional[str] = typer.Option(None),
+    limit: Optional[int] = typer.Option(None, help="Only the next N documents."),
+) -> None:
+    """Write a one-sentence summary of each document into its library card (shown with the page's file links).
+    Uses the local brain; resumable; never replaces a summary a person wrote."""
+    from jarvis.summaries import summarize as run_summaries
+
+    settings = load_settings(root)
+
+    def progress(n: int, total: int, rel: str, summary: str) -> None:
+        console.print(f"[dim]{n}/{total}[/] {rel}\n   {summary or '[yellow](no summary)[/]'}")
+
+    result = run_summaries(settings, limit=limit, progress=progress)
+    console.print(f"[bold]Summaries:[/] {result['written']} written, {result['failed']} failed, "
+                  f"{result['remaining']} still to do · {result['seconds']}s")
 
 
 @app.command()
@@ -147,7 +186,7 @@ def ask(question: str, voice: bool = VOICE_OPT, mute: bool = MUTE_OPT, root: Opt
     """Ask one question; get a short (spoken) answer with numbered sources."""
     import time
 
-    from jarvis.answer import ask as run_ask
+    from jarvis.answer import ask as run_ask, for_history
 
     settings = load_settings(root)
     on_token, finish = _speaking_callback(settings, voice, mute)
@@ -248,7 +287,7 @@ def voicecheck(mute: bool = MUTE_OPT, root: Optional[str] = typer.Option(None)) 
     """Phase 3 check: time to first audio and gaps, for a short line, a long line, and a real answer."""
     import time
 
-    from jarvis.answer import ask as run_ask
+    from jarvis.answer import ask as run_ask, for_history
     from jarvis.voice.speech_text import pack, sentences, speakable
     from jarvis.voice.tts import Speaker
 
@@ -286,7 +325,7 @@ def chat(voice: bool = VOICE_OPT, mute: bool = MUTE_OPT, root: Optional[str] = t
     """A conversation: follow-ups remember the last few turns. 'open 2', 'open it', 'show 3 in finder', 'quiet', 'speak up', 'quit'.
     Ctrl+C while Jarvis is speaking stops him."""
     from jarvis.actions import open_file, parse_open
-    from jarvis.answer import ask as run_ask
+    from jarvis.answer import ask as run_ask, for_history
     from jarvis.index.store import Store
 
     settings = load_settings(root)
@@ -342,7 +381,7 @@ def chat(voice: bool = VOICE_OPT, mute: bool = MUTE_OPT, root: Optional[str] = t
         _show_answer(last, streamed=True)
         console.print()
         history += [{"role": "user", "content": last.plan.standalone if last.plan else question},
-                    {"role": "assistant", "content": last.text}]
+                    {"role": "assistant", "content": for_history(last.text)}]
 
 
 versions_app = typer.Typer(no_args_is_help=True, help="Find superseded versions and choose canonical documents (plan.md 6c).")

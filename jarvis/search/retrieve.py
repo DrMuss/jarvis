@@ -31,6 +31,7 @@ class Hit:
     superseded_by: str = ""
     sha256: str = ""
     last_reviewed: str = ""
+    family: str = ""            # version family id from the registry ("" if none)
 
 
 def _hybrid(store: Store, text: str, vector, where: str | None, limit: int) -> list[dict]:
@@ -41,7 +42,7 @@ def _hybrid(store: Store, text: str, vector, where: str | None, limit: int) -> l
 
 
 def search(settings: Settings, query: str, k: int = 8, store: Store | None = None,
-           extra_queries: list[str] | None = None, where: str | None = None) -> list[Hit]:
+           extra_queries: list[str] | None = None, where: str | None = None, per_doc: int = 2) -> list[Hit]:
     """Hybrid search for the question plus any planned queries, fused by reciprocal rank."""
     store = store or Store(settings.data_dir)
     queries = [query, *[q for q in (extra_queries or []) if q.strip() and q.strip().lower() != query.strip().lower()]]
@@ -75,19 +76,20 @@ def search(settings: Settings, query: str, k: int = 8, store: Store | None = Non
         scored.append((score, row, entry))
     scored.sort(key=lambda item: -item[0])
 
-    hits, per_doc, per_family = [], {}, {}
+    hits, seen_doc, per_family = [], {}, {}
     for score, row, entry in scored:
         # at most two chunks per document and three per version family, so one long file
         # (or one document's old versions) can't crowd out everything else
         family = entry.get("family")
-        if per_doc.get(row["sha256"], 0) >= 2 or (family and per_family.get(family, 0) >= 3):
+        if seen_doc.get(row["sha256"], 0) >= per_doc or (family and per_family.get(family, 0) >= max(3, per_doc)):
             continue
-        per_doc[row["sha256"]] = per_doc.get(row["sha256"], 0) + 1
+        seen_doc[row["sha256"]] = seen_doc.get(row["sha256"], 0) + 1
         if family:
             per_family[family] = per_family.get(family, 0) + 1
         hits.append(Hit(row["rel"], row["title"], row["heading"], row["page"], row["text"], score,
                         row["authority"], row["era"], entry.get("status", ""),
-                        entry.get("superseded_by") or entry.get("copy_of") or "", row["sha256"], row.get("last_reviewed") or ""))
+                        entry.get("superseded_by") or entry.get("copy_of") or "", row["sha256"], row.get("last_reviewed") or "",
+                        entry.get("family", "")))
         if len(hits) == k:
             break
     # (Tried 2026-11-29: forcing one current official source into every result set. It hurt the

@@ -23,6 +23,7 @@ from jarvis.config import Settings
 
 STATIC = Path(__file__).parent / "static"
 DEFAULT_PORT = 4700
+READABLE_KEEP = 60      # passages from the last ~10 answers, so "Read" works on the page's earlier answers too
 
 
 class Hub:
@@ -39,8 +40,23 @@ class Hub:
         self.listening = False
         self.voice = None
         self.ask_lock = threading.Lock()   # one answer at a time (the brain is one model)
+        self.readable: dict[str, str] = {}  # rel → the passage Jarvis can read aloud, from recent answers
+        self.reader = None                   # the Speaker reading a passage, so the page can stop it
+        from jarvis.overview import Overview
+
+        self.overview = Overview(settings, self.store)   # the right-hand panel: what's new, what needs your eye
+
+    def for_page(self, data: dict) -> dict:
+        """Keep the read-aloud passages server-side; the page only needs the links."""
+        files = data.get("files", [])
+        fresh = {f["rel"]: f"From {f['title']}. {f['read']}" for f in files if f.get("read")}
+        if fresh:                                              # already-stripped payloads keep what we have
+            self.readable = dict(list({**{k: v for k, v in self.readable.items() if k not in fresh}, **fresh}.items())[-READABLE_KEEP:])
+        return {**data, "files": [{k: v for k, v in f.items() if k != "read"} for f in files]}
 
     def emit(self, kind: str, **data) -> None:
+        if kind == "answer":
+            data = self.for_page(data)
         message = {"kind": kind, "at": time.time(), **data}
         with self.lock:
             for q in list(self.subscribers):
@@ -153,6 +169,8 @@ def make_handler(hub: Hub, port: int):
                     return self._send_json(self._versions())
                 if url.path == "/api/jarvis":
                     return self._send_json(self._jarvis())
+                if url.path == "/api/overview":
+                    return self._send_json(hub.overview.get(fresh="fresh" in parse_qs(url.query)))
                 return self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
@@ -175,6 +193,10 @@ def make_handler(hub: Hub, port: int):
                     return self._set_voice(self._body())
                 if url.path == "/api/voice/preview":
                     return self._preview_voice()
+                if url.path == "/api/read":
+                    return self._read(self._body())
+                if url.path == "/api/read/stop":
+                    return self._stop_reading()
                 return self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
@@ -212,12 +234,17 @@ def make_handler(hub: Hub, port: int):
                 hub.unsubscribe(q)
 
         def _ask(self, body: dict):
-            from jarvis.answer import ask
+            from jarvis.answer import ask, for_history
             from jarvis.voice.listen import answer_payload
 
             question = str(body.get("question", "")).strip()[:1000]
             if not question:
                 return self._send_json({"error": "empty question"}, HTTPStatus.BAD_REQUEST)
+            only_rel = str(body.get("rel") or "") or None          # "ask about this file"
+            if only_rel:
+                row = hub.store.file_row(only_rel)
+                if not row or row["kind"] == "skip":
+                    return self._send_json({"error": "That file isn't in the index."}, HTTPStatus.BAD_REQUEST)
             speak = bool(body.get("speak")) and not hub.mute
             self._sse_start()
             with hub.ask_lock:
@@ -237,12 +264,12 @@ def make_handler(hub: Hub, port: int):
                         for chunk in packer.feed(piece):
                             speaker.say(chunk)
 
-                answer = ask(hub.settings, question, history=hub.history, store=hub.store, on_token=on_token)
-                payload = answer_payload(answer)
+                answer = ask(hub.settings, question, history=hub.history, store=hub.store, on_token=on_token, only_rel=only_rel)
+                payload = hub.for_page(answer_payload(answer, hub.settings, hub.store))
                 self._sse({"kind": "answer", **payload})
                 hub.emit("answer", source="typed", **payload)
                 hub.history += [{"role": "user", "content": answer.plan.standalone if answer.plan else question},
-                                {"role": "assistant", "content": answer.text}]
+                                {"role": "assistant", "content": for_history(answer.text)}]
                 if speaker:
                     for chunk in packer.flush():
                         speaker.say(chunk)
@@ -258,6 +285,39 @@ def make_handler(hub: Hub, port: int):
                 return self._send_json({"ok": False, "message": "That file isn't in the index."}, HTTPStatus.BAD_REQUEST)
             receipt = open_file(hub.settings, rel, reveal=bool(body.get("reveal")))
             return self._send_json({"ok": receipt.ok, "message": receipt.message})
+
+        def _read(self, body: dict):
+            """Read the passage behind one of the last answer's links aloud, in the background."""
+            from jarvis.voice.speech_text import pack, sentences, speakable
+            from jarvis.voice.tts import Speaker
+
+            rel = str(body.get("rel", ""))
+            text = hub.readable.get(rel)
+            if not text:
+                return self._send_json({"ok": False, "message": "I only read files from recent answers."}, HTTPStatus.BAD_REQUEST)
+            if hub.mute:
+                return self._send_json({"ok": False, "message": "Jarvis is muted (started with --mute), so he won't read aloud."})
+            if hub.reader is not None:
+                hub.reader.stop()
+            speaker = hub.reader = Speaker(hub.get_voice(), mute=False)
+            for chunk in pack(sentences(speakable(text))):
+                speaker.say(chunk)
+
+            def finish() -> None:
+                hub.emit("status", state="speaking")
+                speaker.finish(timeout=300)
+                if hub.reader is speaker:
+                    hub.reader = None
+                hub.emit("status", state="asleep" if hub.listening else "idle")
+
+            threading.Thread(target=finish, daemon=True).start()
+            return self._send_json({"ok": True, "message": f"Reading the passage from {Path(rel).name}."})
+
+        def _stop_reading(self):
+            reader, hub.reader = hub.reader, None
+            if reader is not None:
+                reader.stop()
+            return self._send_json({"ok": True, "message": "Stopped." if reader else "Nothing was being read."})
 
         def _jarvis(self) -> dict:
             """Who Jarvis is right now: brain, voice, ears, index, and his last health checks."""

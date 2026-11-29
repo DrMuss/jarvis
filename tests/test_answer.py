@@ -19,6 +19,15 @@ def test_persona_is_lean_and_first():
     assert msgs[-1]["content"].startswith("SOURCES:") and msgs[-1]["content"].endswith("QUESTION: q?")
 
 
+def test_sir_only_on_the_first_turn():
+    from jarvis.brain.persona import greeting
+    first = build_messages("q?", [], [])
+    later = build_messages("q?", [], [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "a"}])
+    assert first[0] == later[0], "the persona (cached prefix) is identical on every turn"
+    assert "FIRST TURN" in first[-1]["content"] and "FIRST TURN" not in later[-1]["content"]
+    assert "sir" in greeting()
+
+
 def test_labels():
     versions = {"old.docx": {"status": "superseded", "superseded_by": "x/new.md", "version": "6.7"},
                 "new.md": {"status": "canonical", "version": "7.1"},

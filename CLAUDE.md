@@ -14,4 +14,4 @@ A change is done only when **`uv run jarvis preflight` passes** (`SUMMARY: N pas
 - `~/projects/silvatree` is a separate codebase: not indexed, not touched.
 
 ## Commands
-`uv run jarvis index | ask | chat | listen | serve | search | versions scan/accept/apply/undo | eval | voicecheck | preflight | drill` · tests: `uv run pytest -q`
+`uv run jarvis index | summarize | ask | chat | listen | serve | search | versions scan/accept/apply/undo | eval | voicecheck | preflight | drill` · tests: `uv run pytest -q`

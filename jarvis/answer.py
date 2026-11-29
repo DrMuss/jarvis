@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from jarvis.brain import llm
-from jarvis.brain.persona import PERSONA, SMALL_TALK_PERSONA
+from jarvis.brain.persona import ASIDE_PROMPT, PERSONA, SMALL_TALK_PERSONA, first_turn_note
 from jarvis.config import Settings
 from jarvis.index.store import Store
 from jarvis.search.planner import Plan, plan
@@ -135,7 +135,7 @@ def build_messages(question: str, sources: list[Source], history: list[dict]) ->
         blocks.append(block)
         used += len(block)
     body = "\n\n".join(blocks) or "(no sources found)"
-    messages.append({"role": "user", "content": f"SOURCES:\n\n{body}\n\nQUESTION: {question}"})
+    messages.append({"role": "user", "content": f"SOURCES:\n\n{body}\n\nQUESTION: {first_turn_note(history)}{question}"})
     return messages
 
 
@@ -170,7 +170,7 @@ def follow_clause_references(store: Store, hits: list[Hit], limit: int = MAX_FOL
                     continue
                 have.add((row["sha256"], row["heading"]))
                 extra.append(Hit(row["rel"], row["title"], row["heading"], row["page"], row["text"], 0.0,
-                                 row["authority"], row["era"], hit.status, hit.superseded_by, row["sha256"]))
+                                 row["authority"], row["era"], hit.status, hit.superseded_by, row["sha256"], family=hit.family))
     return extra
 
 
@@ -191,7 +191,7 @@ def expand_short_documents(store: Store, hits: list[Hit]) -> list[Hit]:
                           .select(["chunk_index", "text", "heading"]).limit(SHORT_DOC_MAX_CHUNKS).to_list(), key=lambda r: r["chunk_index"])
             whole = "\n\n".join((f"{r['heading'].split(' > ')[-1]}\n" if r["heading"] else "") + r["text"] for r in rows)[:SHORT_DOC_CHARS + 1500]
             out.append(Hit(hit.rel, hit.title, "", hit.page, whole, hit.score, hit.authority, hit.era,
-                           hit.status, hit.superseded_by, hit.sha256, hit.last_reviewed))
+                           hit.status, hit.superseded_by, hit.sha256, hit.last_reviewed, hit.family))
             seen.add(hit.sha256)
         else:
             out.append(hit)
@@ -207,24 +207,62 @@ def top_folders(store: Store) -> list[str]:
     return sorted({r[0] for r in store.db.execute("SELECT DISTINCT substr(rel, 1, instr(rel, '/') - 1) FROM files WHERE instr(rel, '/') > 0")})
 
 
+ASIDE_STARTS = re.compile(r"^(one\b|it appears|ah\b|certainly|well\b)", re.I)
+
+
+def make_aside(settings: Settings, question: str, first_turn: bool) -> str:
+    """Jarvis's opening line of wit, from the question alone. Never facts: anything with a figure,
+    a citation or a stock opener is discarded (better no joke than a wrong or stale one)."""
+    marker = "[FIRST TURN] " if first_turn else ""
+    for attempt in range(2):
+        raw = llm.chat(settings, [{"role": "system", "content": ASIDE_PROMPT}, {"role": "user", "content": marker + question}],
+                       max_tokens=60, temperature=0.8 if attempt == 0 else 1.0)
+        line = re.split(r"(?<=[.!?])\s", raw.strip().strip('"\'“”').split("\n")[0], maxsplit=1)[0].strip()
+        if line and len(line) <= 170 and not re.search(r"[0-9£$%\[]", line) and not ASIDE_STARTS.match(line):
+            if not first_turn:
+                line = re.sub(r",?\s*\bsir\b(?=[.!?]?$)", "", line, flags=re.I).rstrip(" ,")
+                line = line if line.endswith((".", "!", "?")) else line + "."
+            return line
+    return ""
+
+
 def ask(settings: Settings, question: str, history: list[dict] | None = None, store: Store | None = None,
-        on_token: Callable[[str], None] | None = None) -> Answer:
+        on_token: Callable[[str], None] | None = None, only_rel: str | None = None, aside: bool = True) -> Answer:
+    """only_rel: answer from that one file ("ask about this file"), skipping small talk and other files.
+    aside: Jarvis opens with a separately written line of wit (never facts), generated while he searches."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from jarvis.search.planner import SMALL_TALK
+
     history = history or []
     store = store or Store(settings.data_dir)
     timings: dict[str, float] = {}
+    pool = None
+    aside_future = None
+    if aside and (only_rel or not SMALL_TALK.match(question) or history):
+        pool = ThreadPoolExecutor(max_workers=1)
+        aside_future = pool.submit(make_aside, settings, question, not history)
 
     t0 = time.perf_counter()
     p = plan(settings, question, history, top_folders(store))
     timings["plan"] = time.perf_counter() - t0
 
+    if only_rel:
+        p.small_talk = False
     if p.small_talk:
+        if aside_future is not None:
+            aside_future.cancel()
+            pool.shutdown(wait=False)
         t1 = time.perf_counter()
-        text = _generate(settings, [{"role": "system", "content": SMALL_TALK_PERSONA}, {"role": "user", "content": question}], on_token, 120)
+        text = _generate(settings, [{"role": "system", "content": SMALL_TALK_PERSONA},
+                                    {"role": "user", "content": first_turn_note(history) + question}], on_token, 120)
         timings["think"] = time.perf_counter() - t1
         return Answer(question, text, [], [], p, timings)
 
     t1 = time.perf_counter()
-    hits = search(settings, p.standalone or question, k=SOURCES_K, store=store, extra_queries=p.queries, where=p.where())
+    where = f"rel = '{only_rel.replace(chr(39), chr(39) * 2)}'" if only_rel else p.where()  # the file wins over folder/type words
+    hits = search(settings, p.standalone or question, k=SOURCES_K, store=store, extra_queries=p.queries, where=where,
+                  per_doc=SOURCES_K if only_rel else 2)
     timings["search"] = time.perf_counter() - t1
     hits = expand_short_documents(store, hits)
     hits += follow_clause_references(store, hits)
@@ -232,9 +270,19 @@ def ask(settings: Settings, question: str, history: list[dict] | None = None, st
     versions = registry.load(settings)
     sources = [Source(i, h, label_for(h, versions, settings.root)) for i, h in enumerate(hits, start=1)]
 
+    opener = ""
+    if aside_future is not None:
+        try:
+            opener = aside_future.result(timeout=4)
+        except Exception:
+            opener = ""
+        pool.shutdown(wait=False)
+        if opener and on_token:
+            on_token(opener + " ")
     t2 = time.perf_counter()
-    text = _generate(settings, build_messages(p.standalone or question, sources, history), on_token, 500)
+    facts = _generate(settings, build_messages(p.standalone or question, sources, history), on_token, 500)
     timings["think"] = time.perf_counter() - t2
+    text = f"{opener} {facts}".strip() if opener else facts
     return Answer(question, text, sources, parse_citations(text, len(sources)), p, timings)
 
 
@@ -249,6 +297,105 @@ def _generate(settings: Settings, messages: list[dict], on_token: Callable[[str]
     return text or llm.chat(settings, messages, max_tokens=max_tokens * 2)  # retry once if empty
 
 
+def for_history(text: str) -> str:
+    """What a later turn sees of this answer: the facts, without the witty opener. Small models copy
+    their own previous openers, so feeding them back makes every answer start the same way."""
+    parts = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)
+    return parts[1] if len(parts) == 2 and len(parts[1]) > 20 else text
+
+
 def strip_citations(text: str) -> str:
     """For speech: '[2]' markers are for the screen, not the ear."""
     return re.sub(r"\s*\[\d+(?:\s*[,–-]\s*\d+)*\]", "", text).strip()
+
+
+ABOUT_CHARS = 140
+READ_CHARS = 1200   # about a minute and a half of speech: the passage, not the whole file
+
+
+def _plain(text: str, headings: bool = True) -> str:
+    """Passage text without markup: html tags, tables, comments, bullets and emphasis. Headings are
+    dropped, or kept as sentences of their own (for reading aloud)."""
+    text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    text = re.sub(r"<table.*?</table>", " ", text, flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    lines: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if re.fullmatch(r"[=\-]{3,}", line) and lines:           # setext underline: the line above is a heading
+            lines[-1] = _sentence(lines[-1]) if headings else ""
+            continue
+        if not line or line.startswith("|") or re.fullmatch(r"[=\-*_#\s]{3,}", line):
+            continue
+        if line.startswith("#"):
+            if not headings:
+                continue
+            line = _sentence(line.lstrip("#").strip())
+        line = re.sub(r"^([-*+]|\d+[.)])\s+", "", line)
+        lines.append(line)
+    text = " ".join(lines)
+    text = re.sub(r"[*_`]{1,3}([^*_`]+)[*_`]{1,3}", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _sentence(line: str) -> str:
+    return line if line[-1:] in ".!?:" else line + "."
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].rstrip(",;:")
+    return cut + "…"
+
+
+def about(hit: Hit) -> str:
+    """One short sentence saying what the file holds, taken from the passage that matched."""
+    text = redact(_plain(hit.text, headings=False))
+    first = next((s for s in re.split(r"(?<=[.!?])\s+", text) if len(s) >= 30), text)
+    return _clip(first, ABOUT_CHARS) or hit.heading.split(" > ")[-1]
+
+
+def readable(hit: Hit) -> str:
+    """The matched passage, cleaned for speech and cut at a sentence end."""
+    text = redact(_plain(hit.text))
+    if len(text) <= READ_CHARS:
+        return text
+    cut = text[:READ_CHARS]
+    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    return cut[: end + 1] if end > READ_CHARS // 3 else _clip(text, READ_CHARS)
+
+
+@dataclass
+class ScreenFile:
+    """One numbered link on the page: the best file of a version family, with its other versions folded under it."""
+    source: Source
+    versions: list[Source] = field(default_factory=list)
+    current: str = ""     # the current version's path, when this file is an older version or a copy of it
+
+    @property
+    def hit(self) -> Hit:
+        return self.source.hit
+
+
+def screen_files(answer: Answer) -> list[ScreenFile]:
+    """The files to put on screen: those the answer cited first, then the rest, each in retrieval order.
+    One entry per file, and one per version family (older versions and copies fold under the first).
+    Position in this list is the number the user sees and says ("open 2", "read 2")."""
+    ordered: list[ScreenFile] = []
+    by_key: dict[str, ScreenFile] = {}
+    seen: set[str] = set()
+    for source in sorted(answer.sources, key=lambda s: (s.number not in answer.cited, s.number)):
+        hit = source.hit
+        if hit.rel in seen:
+            continue
+        seen.add(hit.rel)
+        key = hit.family or hit.rel
+        if key in by_key:
+            by_key[key].versions.append(source)
+            continue
+        current = hit.superseded_by if hit.status in ("superseded", "near-copy") else ""
+        by_key[key] = ScreenFile(source, current=current)
+        ordered.append(by_key[key])
+    return ordered
