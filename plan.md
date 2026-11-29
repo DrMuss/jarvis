@@ -391,6 +391,9 @@ Each phase ends with a check you can run yourself. A phase is not done until its
 - **Re-processing** is triggered by a content-hash change, a primary-path change or a `PARSER_VERSION` bump. Unchanged runs take under a second.
 - **Baseline retrieval** (raw hybrid search, no tuning): 11/15 golden questions hit@5 within `silvatree-docs`; searches take about 0.03 s. Misses are clause-level look-ups in long T&Cs and cross-organisation comparisons, which is Phase 2 territory.
 
+**Full index of ~/silvatree (29 Nov 2026, after `_SECURITY-DO-NOT-SHARE` was moved out):** 4,972 files → 1,709 text documents + 2,889 name-only. 580 exact-duplicate groups (848 redundant copies). 14,746 chunks. 996 library cards (15 MB in the folder); index 231 MB on this Mac. 1 failure (`Data/SilvatreePayments.xlsx`: a workbook with no sheet names). 13 scanned PDFs need OCR (incorporation certificates, HMRC letters, accounts). The credential net caught two `.env` files.
+Golden retrieval over the whole folder: **10/16 hit@5** (11/15 within `silvatree-docs` alone). Noise from older copies (e.g. `Silvatree_TCs_v6.7_FINAL.docx`, `faq_v7.1 (3).md`) now competes with canonical sources, which is the problem Phase 1b solves. Two "misses" are equivalent sources (the Introducer Agreement PDF instead of its .docx; the headroom rules found in the T&Cs rather than the canonical note), so the eval should accept same-document-other-format matches.
+
 ### Phase 1b: Version curation (section 6c)
 - `jarvis versions scan` → `proposal.md` / `proposal.yaml`. You review and edit the actions.
 - `jarvis versions accept` → writes `registry.yaml` (no file moves). Retrieval starts using it.
