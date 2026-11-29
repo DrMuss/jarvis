@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -176,6 +177,22 @@ class Conversation:
         if lowered in {"speak up", "unmute", "talk to me", "voice on", "speak"}:
             self.voice_on = True
             self._say_line("Very good, sir. I shall speak again.")
+            return True
+        if re.search(r"\b(which|what)\b.*\b(brain|model|voice)\b.*\b(using|on|running|are you)\b", lowered):
+            self._say_line(f"I am thinking with {self.settings.brain_model} and speaking as {self.voice.voice.split('_', 1)[1].title()}, sir.")
+            return True
+        switch = re.match(r"^(?:please\s+)?(?:switch|change|go)\s+(?:to|over to)\s+(?:the\s+|your\s+)?(.+?)\s+(?:brain|model)$", lowered)
+        if switch:
+            from jarvis.brain.shelf import pick_by_word, switch_brain
+
+            target = pick_by_word(self.settings, switch.group(1))
+            if target is None or target == self.settings.brain_model:
+                self._say_line("I am already using that brain, sir." if target else "I have no brain by that name on this Mac, sir.")
+                return True
+            self._say_line("One moment, sir.")
+            receipt = switch_brain(self.settings, target)
+            self._say_line(receipt["message"] if receipt["ok"] else receipt["message"])
+            self.emit("brain", model=self.settings.brain_model)
             return True
         command = parse_open(text)
         if command is not None:

@@ -138,7 +138,7 @@ def run(settings: Settings, log=print) -> int:
 
     log("\nJarvis drill: does a conversation leave this machine?\n")
     log("  loading the voice and the ears (before watching)…")
-    voice = Voice(settings.data_dir / "tts-cache").load()
+    voice = Voice(settings.data_dir / "tts-cache", voice=settings.voice).load()
     transcriber = Transcriber().load()
 
     log("\n  1. Watcher self-test")

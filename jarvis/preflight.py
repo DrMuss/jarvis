@@ -245,7 +245,7 @@ class Preflight:
         if self._voice is None:
             from jarvis.voice.tts import Voice
 
-            self._voice = Voice(self.settings.data_dir / "tts-cache").load()
+            self._voice = Voice(self.settings.data_dir / "tts-cache", voice=self.settings.voice).load()
         return self._voice
 
     def _transcriber_(self):

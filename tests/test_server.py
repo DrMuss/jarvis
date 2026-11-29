@@ -66,3 +66,21 @@ def test_page_loads_nothing_from_the_internet():
         if page.suffix in (".html", ".css") or (page.suffix == ".js" and "vendor" not in page.parts):
             text = page.read_text()
             assert not re.search(r"""(src|href)\s*=\s*["']https?://|@import\s+url\(\s*["']?https?://|fetch\(\s*["']https?://""", text), page
+
+
+def test_brain_and_voice_switches_are_validated(server):
+    origin = {"Origin": server, "Content-Type": "application/json"}
+    status, body = call(server + "/api/brain", "POST", origin, {"model": "some-model-from-the-internet"})
+    assert status == 400 and b"isn't on this Mac's shelf" in body
+    status, body = call(server + "/api/voice", "POST", origin, {"voice": "../../etc/passwd"})
+    assert status == 400
+    assert call(server + "/api/brain", "POST", {"Content-Type": "application/json"}, {"model": "gemma4:12b"})[0] == 403
+    status, body = call(server + "/api/voice/preview", "POST", origin, {})
+    assert b"muted" in body, "a muted server never plays a preview"
+
+
+def test_pick_by_word_and_voice_accents(tmp_path):
+    from jarvis.brain.shelf import describe_voice
+    from jarvis.voice.tts import Voice
+    assert describe_voice("bm_george") == "George · British male" and describe_voice("af_heart") == "Heart · American female"
+    assert Voice(tmp_path, voice="bf_emma").lang == "b" and Voice(tmp_path, voice="am_adam").lang == "a"

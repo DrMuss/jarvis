@@ -53,6 +53,7 @@ class Settings:
     root: Path
     embed_model: str = "bge-m3"
     brain_model: str = "gemma4:26b"
+    voice: str = "bm_george"
     chunk_chars: int = 3200       # about 800 tokens
     chunk_overlap: int = 400      # about 100 tokens
     max_file_mb: int = 50
@@ -106,4 +107,5 @@ def load_settings(root: str | Path | None = None) -> Settings:
         settings.chunk_overlap = int(index.get("chunk_overlap", settings.chunk_overlap))
 
     settings.brain_model = os.environ.get("JARVIS_BRAIN_MODEL") or machine.get("JARVIS_BRAIN_MODEL") or settings.brain_model
+    settings.voice = os.environ.get("JARVIS_VOICE") or machine.get("JARVIS_VOICE") or settings.voice
     return settings

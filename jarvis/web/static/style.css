@@ -34,6 +34,25 @@ header#top { position: fixed; top: 0; left: 0; right: 0; z-index: 3; display: fl
   padding: 12px 16px; background: linear-gradient(var(--bg), transparent); }
 .brand { display: flex; align-items: center; gap: 10px; }
 .name { font-size: 18px; font-weight: 600; letter-spacing: 0.04em; }
+button.name { background: none; border: 0; padding: 0; cursor: pointer; }
+button.name:hover { color: var(--accent); }
+.badge { font-size: 11px; color: var(--dim); white-space: nowrap; }
+.badge.flash { color: var(--gold); transition: color 0.3s; }
+aside#jarvis { position: fixed; top: 64px; left: 16px; z-index: 4; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 180px);
+  overflow: auto; padding: 14px 16px; background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius); backdrop-filter: blur(10px); }
+aside#jarvis h2 { margin: 0 0 6px; font-size: 16px; }
+aside#jarvis h3 { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); }
+#jarvis-close { position: absolute; top: 8px; right: 10px; border: 0; background: none; font-size: 20px; cursor: pointer; color: var(--dim); }
+.brain { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: 8px; margin-bottom: 6px; }
+.brain.current { border-color: var(--ok); }
+.brain .facts { font-size: 11px; color: var(--dim); }
+.brain button, #j-preview { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; }
+.brain button:disabled { opacity: 0.4; cursor: default; }
+.row { display: flex; gap: 8px; }
+#j-voice { flex: 1; background: var(--glass); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; color: var(--ink); }
+.small { font-size: 12px; color: var(--dim); }
+.small b { color: var(--ink); font-weight: 500; }
 .meta { color: var(--dim); font-size: 12px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 nav { display: flex; gap: 8px; align-items: center; }
 nav input { width: 220px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); }

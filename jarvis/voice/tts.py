@@ -31,12 +31,18 @@ GAP_BETWEEN_CHUNKS_S = 0.12  # a natural breath between sentence chunks (not a s
 class Voice:
     """Text → audio. Cached on disk by (model, voice, text), so repeated lines are instant."""
 
-    def __init__(self, cache_dir: Path, model: str = MODEL, voice: str = VOICE, lang: str = LANG):
-        self.model_id, self.voice, self.lang = model, voice, lang
+    def __init__(self, cache_dir: Path, model: str = MODEL, voice: str = VOICE, lang: str | None = None):
+        self.model_id = model
+        self.set_voice(voice, lang)
         self.cache_dir = cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._model = None
         self._lock = threading.Lock()   # MLX model calls are serialised
+
+    def set_voice(self, voice: str, lang: str | None = None) -> None:
+        """British voices (b…) speak British English, American voices (a…) American English."""
+        self.voice = voice
+        self.lang = lang or ("b" if voice.startswith("b") else "a")
 
     def load(self) -> "Voice":
         if self._model is None:

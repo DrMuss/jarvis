@@ -13,7 +13,7 @@ def embed_texts(texts: list[str], model: str) -> np.ndarray:
     vectors: list[list[float]] = []
     for start in range(0, len(texts), BATCH):
         batch = [t[:MAX_CHARS] for t in texts[start:start + BATCH]]
-        response = ollama.embed(model=model, input=batch, truncate=True, keep_alive="30m")
+        response = ollama.embed(model=model, input=batch, truncate=True, keep_alive=-1)  # stay loaded: a reload costs 1-2 s on the first question after a break
         vectors.extend(response.embeddings)
     array = np.asarray(vectors, dtype=np.float32)
     norms = np.linalg.norm(array, axis=1, keepdims=True)

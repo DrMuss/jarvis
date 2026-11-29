@@ -61,7 +61,7 @@ class Hub:
         if self.voice is None:
             from jarvis.voice.tts import Voice
 
-            self.voice = Voice(self.settings.data_dir / "tts-cache").load()
+            self.voice = Voice(self.settings.data_dir / "tts-cache", voice=self.settings.voice).load()
         return self.voice
 
 
@@ -151,6 +151,8 @@ def make_handler(hub: Hub, port: int):
                     return self._events()
                 if url.path == "/api/versions":
                     return self._send_json(self._versions())
+                if url.path == "/api/jarvis":
+                    return self._send_json(self._jarvis())
                 return self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
@@ -167,6 +169,12 @@ def make_handler(hub: Hub, port: int):
                     return self._open(self._body())
                 if url.path == "/api/versions":
                     return self._set_version(self._body())
+                if url.path == "/api/brain":
+                    return self._set_brain(self._body())
+                if url.path == "/api/voice":
+                    return self._set_voice(self._body())
+                if url.path == "/api/voice/preview":
+                    return self._preview_voice()
                 return self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
@@ -250,6 +258,63 @@ def make_handler(hub: Hub, port: int):
                 return self._send_json({"ok": False, "message": "That file isn't in the index."}, HTTPStatus.BAD_REQUEST)
             receipt = open_file(hub.settings, rel, reveal=bool(body.get("reveal")))
             return self._send_json({"ok": receipt.ok, "message": receipt.message})
+
+        def _jarvis(self) -> dict:
+            """Who Jarvis is right now: brain, voice, ears, index, and his last health checks."""
+            from jarvis.brain.shelf import VOICES, describe_voice, shelf
+            from jarvis.voice.ears import Transcriber
+
+            def last(name: str) -> dict | None:
+                path = hub.settings.data_dir / name
+                return json.loads(path.read_text()) if path.exists() else None
+
+            preflight, drill = last("last-preflight.json"), last("last-drill.json")
+            current_voice = hub.voice.voice if hub.voice else hub.settings.voice
+            return {
+                "brain": hub.settings.brain_model, "shelf": shelf(hub.settings),
+                "embed": hub.settings.embed_model,
+                "voice": current_voice, "voices": [{"name": v, "label": describe_voice(v)} for v in VOICES],
+                "ears": Transcriber().model.split("/")[-1], "wake_word": "Hey Jarvis", "listening": hub.listening,
+                "muted": hub.mute, "index": hub.store.stats(),
+                "preflight": {"at": preflight["at"], "counts": preflight["counts"], "budget": preflight["budget"]} if preflight else None,
+                "drill": {"at": drill["at"], "passed": drill["passed"], "external": len(drill["external"])} if drill else None,
+            }
+
+        def _set_brain(self, body: dict):
+            from jarvis.brain.shelf import switch_brain
+
+            model = str(body.get("model", ""))
+            hub.emit("status", state="loading", note=f"loading {model}")
+            with hub.ask_lock:                                     # never swap mid-answer
+                receipt = switch_brain(hub.settings, model, make_default=bool(body.get("default")))
+            hub.emit("brain", model=hub.settings.brain_model)
+            hub.emit("status", state="asleep" if hub.listening else "idle")
+            return self._send_json(receipt, HTTPStatus.OK if receipt["ok"] else HTTPStatus.BAD_REQUEST)
+
+        def _set_voice(self, body: dict):
+            from jarvis.brain.shelf import VOICES, describe_voice, save_default
+
+            voice = str(body.get("voice", ""))
+            if voice not in VOICES:
+                return self._send_json({"ok": False, "message": "Unknown voice."}, HTTPStatus.BAD_REQUEST)
+            hub.settings.voice = voice
+            if hub.voice:
+                hub.voice.set_voice(voice)
+            if body.get("default"):
+                save_default("JARVIS_VOICE", voice)
+            hub.emit("voice", voice=voice)
+            return self._send_json({"ok": True, "message": f"Now speaking as {describe_voice(voice)}"
+                                    + (", saved as this Mac's default." if body.get("default") else ", until restart.")})
+
+        def _preview_voice(self):
+            from jarvis.voice.tts import Speaker
+
+            if hub.mute:
+                return self._send_json({"ok": False, "message": "Jarvis is muted (started with --mute), so the preview stays silent."})
+            speaker = Speaker(hub.get_voice(), mute=False)
+            speaker.say("Good evening, sir. This is how I shall sound.")
+            stats = speaker.finish()
+            return self._send_json({"ok": True, "message": f"Played {stats.audio_seconds:.1f}s through the Mac's speakers."})
 
         def _versions(self) -> dict:
             import yaml

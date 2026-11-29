@@ -527,6 +527,18 @@ Adapted from PDF Prompt 08: run a full turn (STT → search → LLM → TTS) whi
 - **Wi-Fi-off script:** `steps/phase-6/wifi-off-drill.md` (four steps, and what you should see and hear).
 - **Outside Jarvis's control:** the Ollama app checks for its own updates. No connection was observed during the drill, but its auto-update setting lives in the Ollama menu-bar app.
 
+### Phase 6b: Jarvis panel on the page (added 29 Nov 2026, at your request)
+- Click **Jarvis** (top left) to open the panel. The header **badge** shows the live brain and voice, and flashes only when one actually changes (PDF Prompt 06).
+- **Brain shelf:** every local Ollama chat model (embedding models excluded) with parameters, size, context, quantisation and whether it's in memory. **Use** switches immediately: the new brain is pre-loaded (status "one moment…"), the old one is freed from memory, and you get a receipt with the load time. It lasts until restart unless "make it this Mac's default" is ticked (writes `.jarvis-machine.env`). Answers in progress are never interrupted by a swap.
+  - Measured: → `qwen3.5:9b` loaded in 1.9 s and answered correctly (£20, noting older £30 sources) in plainer English; → back to `gemma4:26b` in 3.8 s; only one brain in memory at a time.
+- **Voice:** 27 English Kokoro voices (British/American, female/male), each speaking its own accent; **Preview** speaks through the Python voice (refused when started with `--mute`); optional default (`JARVIS_VOICE`).
+- **Ears and memory:** Whisper model, wake word, whether the voice loop is on, search model, index size.
+- **Health:** the last preflight (counts and latency budget) and the last Wi-Fi drill (PASS/FAIL).
+- **Spoken:** in `jarvis listen` (and `serve --listen`), "which brain are you using?" and "switch to the fast / big / gemma 12 brain" (says "One moment, sir." while loading, then the receipt).
+- **No cloud brain** on the shelf, deliberately: everything stays on this Mac. Adding one is Phase 7 item 6, behind explicit confirmation.
+- **Latency note:** first word measured 0.74–0.87 s when run alone, 2.6–3.0 s straight after another heavy job (contention). The search model now stays loaded like the brain (`keep_alive=-1`), removing a 1–2 s reload on the first question after 30 idle minutes.
+- Drill re-run after these changes: PASS (315 observations, all 127.0.0.1). Preflight 20/20. Tests 42.
+
 ### Phase 7: Optional extras (pick later)
 1. **"Remember that…"** writes one `.md` per note to `<root>/_jarvis/captures/` (timestamp + author in the name, frontmatter as in 6b) and indexes it immediately, so the next question can find it. **"Note to self…"** writes to the local `personal-notes/`. Both confirm with a receipt and never fail silently. (Could be promoted earlier if you want it sooner.)
 2. **OCR** for scanned PDFs via `ocrmac` (Apple Vision, local).

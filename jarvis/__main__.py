@@ -106,7 +106,7 @@ def _voice(settings):
         from jarvis.voice.tts import Voice
 
         with console.status("Warming up the voice"):
-            _VOICE = Voice(settings.data_dir / "tts-cache").load()
+            _VOICE = Voice(settings.data_dir / "tts-cache", voice=settings.voice).load()
     return _VOICE
 
 

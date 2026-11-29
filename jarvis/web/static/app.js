@@ -152,7 +152,7 @@ function buildLegend() {
 }
 
 // ------------------------------------------------------------------ answers (typed and spoken)
-function setStatus(state) { $("status").dataset.state = state; $("status").textContent = state === "asleep" ? "say “Hey Jarvis”" : state; }
+function setStatus(state) { $("status").dataset.state = state; $("status").textContent = state === "asleep" ? "say “Hey Jarvis”" : state === "loading" ? "one moment…" : state; }
 
 function startAnswer(question, origin) {
   $("answer").hidden = false;
@@ -213,6 +213,68 @@ events.onmessage = (e) => {
   if (msg.kind === "answer" && msg.source !== "typed") { voiceTurn = false; finishAnswer(msg); }
   if (msg.kind === "stopped") $("a-timing").textContent = "stopped";
 };
+
+// ------------------------------------------------------------------ the Jarvis panel: brain, voice, ears, health
+let shown = { brain: null, voice: null };
+
+function setBadge(brain, voice) {
+  const changed = shown.brain !== null && (shown.brain !== brain || shown.voice !== voice);
+  shown = { brain, voice };
+  $("badge").textContent = `brain ${brain} · voice ${voice.split("_")[1] || voice}`;
+  if (changed) { $("badge").classList.add("flash"); setTimeout(() => $("badge").classList.remove("flash"), 5000); }  // only when it really changed
+}
+
+async function loadJarvis() {
+  const j = await fetch("/api/jarvis").then((r) => r.json());
+  setBadge(j.brain, j.voice);
+  $("j-brains").innerHTML = j.shelf.map((b) => `
+    <div class="brain ${b.current ? "current" : ""}">
+      <div><b>${esc(b.model)}</b>${b.current ? ' <span class="tag canonical">thinking with this</span>' : ""}
+        <div class="facts">${esc(b.parameters || "")} parameters · ${esc(b.size_gb)} GB · ${b.context ? esc(Math.round(b.context / 1000)) + "k context · " : ""}${esc(b.quantization || "")}${b.loaded ? " · in memory" : ""}</div></div>
+      <button type="button" data-model="${esc(b.model)}" ${b.current ? "disabled" : ""}>Use</button>
+    </div>`).join("");
+  for (const button of $("j-brains").querySelectorAll("button[data-model]")) button.onclick = () => switchBrain(button.dataset.model, button);
+  $("j-voice").innerHTML = j.voices.map((v) => `<option value="${esc(v.name)}" ${v.name === j.voice ? "selected" : ""}>${esc(v.label)} (${esc(v.name)})</option>`).join("");
+  $("j-ears").innerHTML = `Ears: <b>${esc(j.ears)}</b> · wake word <b>“${esc(j.wake_word)}”</b> · ${j.listening ? "<b>listening</b>" : "voice loop off (start with <code>jarvis serve --listen</code>)"}<br>` +
+    `Search: <b>${esc(j.embed)}</b> · ${j.index.documents.toLocaleString()} documents · ${j.index.chunks.toLocaleString()} passages` +
+    (j.muted ? "<br>Started with <b>--mute</b>: nothing will be spoken." : "");
+  const p = j.preflight, d = j.drill;
+  const budget = p && p.budget ? Object.entries(p.budget).map(([k, v]) => `${esc(k)} ${Number(v).toFixed(2)}s`).join(" · ") : "";
+  $("j-health").innerHTML =
+    (p ? `Preflight ${esc(p.at.replace("T", " "))}: <b>${p.counts.PASS} pass, ${p.counts.FAIL} fail, ${p.counts.WARN} warn</b><br>${budget}` : "No preflight yet: run <code>uv run jarvis preflight</code>") + "<br>" +
+    (d ? `Wi-Fi drill ${esc(d.at.replace("T", " "))}: <b>${d.passed ? "PASS, nothing left this Mac" : "FAIL, " + d.external + " outside hosts"}</b>` : "No drill yet: run <code>uv run jarvis drill</code>");
+}
+
+async function switchBrain(model, button) {
+  button.disabled = true;
+  $("j-brain-receipt").className = "receipt";
+  $("j-brain-receipt").textContent = `One moment: loading ${model}…`;
+  const r = await fetch("/api/brain", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, default: $("j-brain-default").checked }) });
+  const body = await r.json();
+  $("j-brain-receipt").textContent = body.message;
+  $("j-brain-receipt").className = body.ok ? "receipt" : "receipt bad";
+  loadJarvis();
+}
+
+$("j-voice").onchange = async () => {
+  const r = await fetch("/api/voice", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ voice: $("j-voice").value, default: $("j-voice-default").checked }) });
+  const body = await r.json();
+  $("j-voice-receipt").textContent = body.message;
+  $("j-voice-receipt").className = body.ok ? "receipt" : "receipt bad";
+  loadJarvis();
+};
+$("j-preview").onclick = async () => {
+  if (MUTED_TAB) { $("j-voice-receipt").textContent = "This tab is muted (?mute=1)."; return; }
+  $("j-voice-receipt").textContent = "Speaking…";
+  const body = await fetch("/api/voice/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
+  $("j-voice-receipt").textContent = body.message;
+};
+$("jarvis-toggle").onclick = () => { $("jarvis").hidden = !$("jarvis").hidden; if (!$("jarvis").hidden) loadJarvis(); };
+$("jarvis-close").onclick = () => ($("jarvis").hidden = true);
+events.addEventListener("message", (e) => { const msg = JSON.parse(e.data); if (msg.kind === "brain" || msg.kind === "voice") loadJarvis(); });
+loadJarvis();
 
 $("panel-close").onclick = clearFocus;
 init().catch((err) => { $("meta").textContent = "Could not load the galaxy: " + err; });

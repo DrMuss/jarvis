@@ -12,8 +12,9 @@
 
   <header id="top">
     <div class="brand">
-      <span class="name">Jarvis</span>
+      <button id="jarvis-toggle" class="name" type="button" title="Jarvis: brain, voice and health">Jarvis</button>
       <span id="status" class="pill" data-state="idle">idle</span>
+      <span id="badge" class="badge" title="Click Jarvis to change"></span>
     </div>
     <div class="meta" id="meta">loading the galaxy…</div>
     <nav>
@@ -24,6 +25,31 @@
   </header>
 
   <aside id="legend" hidden aria-label="Folders"></aside>
+
+  <aside id="jarvis" hidden aria-label="Jarvis">
+    <button id="jarvis-close" type="button" aria-label="Close">×</button>
+    <h2>Jarvis</h2>
+    <section>
+      <h3>Brain</h3>
+      <div id="j-brains"></div>
+      <label class="small"><input id="j-brain-default" type="checkbox"> make it this Mac's default</label>
+      <div id="j-brain-receipt" class="receipt"></div>
+    </section>
+    <section>
+      <h3>Voice</h3>
+      <div class="row"><select id="j-voice"></select><button id="j-preview" type="button">Preview</button></div>
+      <label class="small"><input id="j-voice-default" type="checkbox"> make it this Mac's default</label>
+      <div id="j-voice-receipt" class="receipt"></div>
+    </section>
+    <section>
+      <h3>Ears and memory</h3>
+      <div id="j-ears" class="small"></div>
+    </section>
+    <section>
+      <h3>Health</h3>
+      <div id="j-health" class="small"></div>
+    </section>
+  </aside>
 
   <aside id="panel" hidden aria-live="polite">
     <button id="panel-close" type="button" aria-label="Close">×</button>
