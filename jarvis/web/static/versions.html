@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis · Versions</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="versions">
+  <main>
+    <p><a href="/">← Galaxy</a></p>
+    <h1>Document versions</h1>
+    <p class="meta" id="summary">Loading…</p>
+    <p class="meta">Choose what Jarvis treats as current. Changes are saved to <code>_jarvis/versions/proposal.yaml</code> and the registry is rebuilt at once. No files are moved.</p>
+    <input id="filter" type="search" placeholder="Filter by name or path…" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--glass)">
+    <div id="families"></div>
+  </main>
+  <script src="/static/versions.js"></script>
+</body>
+</html>

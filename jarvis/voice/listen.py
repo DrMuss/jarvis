@@ -79,12 +79,13 @@ class FileSource:
 
 
 class Conversation:
-    def __init__(self, settings, voice, transcriber: E.Transcriber, mute: bool):
+    def __init__(self, settings, voice, transcriber: E.Transcriber, mute: bool, emit=None, history: list | None = None):
         from jarvis.index.store import Store
 
         self.settings, self.voice, self.transcriber, self.mute = settings, voice, transcriber, mute
+        self.emit = emit or (lambda kind, **data: None)   # live events for the companion page
         self.store = Store(settings.data_dir)
-        self.history: list[dict] = []
+        self.history: list[dict] = history if history is not None else []
         self.last_answer = None
         self.speaker = None
         self.voice_on = True
@@ -101,6 +102,8 @@ class Conversation:
     def on_event(self, event: E.Event) -> None:
         if os.environ.get("JARVIS_DEBUG_EARS"):
             console.print(f"[magenta]  ears t={event.at_ms / 1000:6.2f}s {event.kind} (state now {self.ears.state}, timeout {self.ears._timeout_ms})[/]")
+        if event.kind in ("wake", "timeout"):
+            self.emit("status", state="awake" if event.kind == "wake" else "asleep")
         if event.kind == "wake":
             console.print("[cyan]● awake[/] [dim](listening for your question)[/]")
         elif event.kind == "yes_sir":
@@ -141,6 +144,7 @@ class Conversation:
         if self.speaker is not None:
             self.speaker.stop()
             console.print(f"[yellow]{note}[/]")
+            self.emit("stopped", note=note)
 
     # ---- the worker: transcript → route → answer → speech
     def _handle(self, audio: np.ndarray, speculative: Future | None, speech_end: float) -> None:
@@ -151,6 +155,7 @@ class Conversation:
                 console.print("[dim]● heard nothing I could make out.[/]")
                 return
             console.print(f"[bold cyan]heard:[/] {text}  [dim]({heard_at - speech_end:.2f}s after you stopped)[/]")
+            self.emit("heard", text=text, seconds=round(heard_at - speech_end, 2))
             if self._route(text):
                 return
             self._answer(text, speech_end, heard_at)
@@ -191,6 +196,7 @@ class Conversation:
         from jarvis.voice.tts import Speaker
 
         console.print("[dim]● thinking…[/]")
+        self.emit("status", state="thinking", question=question)
         speaker = Speaker(self.voice, mute=self.mute or not self.voice_on)
         packer = StreamPacker(first_chunk_min=FIRST_CHUNK_MIN)
         self.speaker = speaker
@@ -198,6 +204,7 @@ class Conversation:
 
         def on_token(piece: str) -> None:
             console.print(piece, end="", style="bold", markup=False, highlight=False)
+            self.emit("token", text=piece)
             for chunk in packer.feed(piece):
                 self.ears.speaking_text = chunk
                 speaker.say(chunk)
@@ -206,8 +213,11 @@ class Conversation:
         console.print()
         for chunk in packer.flush():
             speaker.say(chunk)
+        self.emit("answer", **answer_payload(answer))
+        self.emit("status", state="speaking")
         stats = speaker.finish()
         self.ears.speaking, self.ears.speaking_text, self.speaker = False, "", None
+        self.emit("status", state="follow-up")
         self.last_answer = answer
         self.history += [{"role": "user", "content": answer.plan.standalone if answer.plan else question},
                          {"role": "assistant", "content": answer.text}]
@@ -235,17 +245,33 @@ class Conversation:
         self.ears.speaking, self.ears.speaking_text = False, ""
 
 
-def run(settings, voice, mute: bool = False, file: Path | None = None, tail_s: float = 20.0) -> list[dict]:
+def answer_payload(answer) -> dict:
+    """What the companion page needs to show an answer and fly to its sources."""
+    from jarvis.answer import short_label
+
+    return {
+        "question": answer.question,
+        "text": answer.text,
+        "cited": answer.cited,
+        "sources": [{"number": s.number, "title": s.hit.title, "rel": s.hit.rel, "sha": s.hit.sha256, "page": s.hit.page,
+                     "label": short_label(s.label)} for s in answer.sources],
+        "seconds": {k: round(v, 2) for k, v in answer.seconds.items()},
+    }
+
+
+def run(settings, voice, mute: bool = False, file: Path | None = None, tail_s: float = 20.0, emit=None,
+        history: list | None = None, stop: threading.Event | None = None) -> list[dict]:
     with console.status("Loading the ears (wake word, voice detector, Whisper)"):
         transcriber = E.Transcriber().load()
-    conversation = Conversation(settings, voice, transcriber, mute)
+    conversation = Conversation(settings, voice, transcriber, mute, emit=emit, history=history)
     source = FileSource(file, tail_s) if file else MicSource()
     if not file:
         _speaker_tip()
         threading.Thread(target=_keyboard, args=(conversation,), daemon=True).start()
     console.print("[bold]● listening.[/] Say [bold]“Hey Jarvis”[/], then your question, or press [bold]Enter[/] to talk. Ctrl+C to quit.")
+    conversation.emit("status", state="asleep")
     try:
-        while True:
+        while stop is None or not stop.is_set():
             frame = source.read()
             if frame is None:
                 break

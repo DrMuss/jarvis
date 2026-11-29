@@ -1,0 +1,7 @@
+Vendored so the page works with no network at all (plan.md Phase 6). Do not load these from a CDN.
+
+3d-force-graph 1.80.1 (bundles three.js)
+  source: https://unpkg.com/3d-force-graph@1.80.1/dist/3d-force-graph.min.js
+  published: 2026-09-29 · downloaded: 2026-11-29
+  sha256: 13088340aad408156064fd120c3bc3a47c93a3cc45b8f132d6284b20e2223be9
+  licence: MIT (https://github.com/vasturiano/3d-force-graph)

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="stars" aria-hidden="true"></div>
+  <div id="galaxy" aria-label="Galaxy of documents"></div>
+
+  <header id="top">
+    <div class="brand">
+      <span class="name">Jarvis</span>
+      <span id="status" class="pill" data-state="idle">idle</span>
+    </div>
+    <div class="meta" id="meta">loading the galaxy…</div>
+    <nav>
+      <input id="find" type="search" placeholder="Find a document…" autocomplete="off" aria-label="Find a document">
+      <button id="legend-toggle" type="button">Folders</button>
+      <a href="/versions">Versions</a>
+    </nav>
+  </header>
+
+  <aside id="legend" hidden aria-label="Folders"></aside>
+
+  <aside id="panel" hidden aria-live="polite">
+    <button id="panel-close" type="button" aria-label="Close">×</button>
+    <h2 id="p-title"></h2>
+    <div id="p-path" class="path"></div>
+    <div id="p-status" class="tags"></div>
+    <p id="p-excerpt"></p>
+    <div class="actions">
+      <button id="p-open" type="button">Open</button>
+      <button id="p-reveal" type="button">Show in Finder</button>
+    </div>
+    <div id="p-receipt" class="receipt"></div>
+    <div id="p-extra"></div>
+  </aside>
+
+  <section id="answer" hidden aria-live="polite">
+    <div id="a-question"></div>
+    <div id="a-text"></div>
+    <div id="a-sources"></div>
+    <div id="a-timing"></div>
+  </section>
+
+  <form id="ask" autocomplete="off">
+    <input id="question" type="text" placeholder="Ask Jarvis about anything in the folder…" aria-label="Question">
+    <label class="speak"><input id="speak" type="checkbox"> speak</label>
+    <button type="submit">Ask</button>
+  </form>
+
+  <script src="/static/vendor/3d-force-graph.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

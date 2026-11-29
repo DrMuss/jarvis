@@ -1,0 +1,68 @@
+"""The companion page's guards: localhost only, no traversal, same-origin writes, index-only opens, no CDN."""
+import json
+import re
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from jarvis.config import Settings
+from jarvis.web.server import STATIC, Hub, make_handler
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    import jarvis.config as config
+    monkeypatch.setattr(config, "APP_SUPPORT", tmp_path / "appsupport")
+    root = tmp_path / "company"
+    root.mkdir()
+    settings = Settings(root=root)
+    settings.data_dir.mkdir(parents=True)
+    hub = Hub(settings, mute=True)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), None)
+    port = httpd.server_address[1]
+    httpd.RequestHandlerClass = make_handler(hub, port)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{port}"
+    httpd.shutdown()
+
+
+def call(url, method="GET", headers=None, body=None):
+    request = urllib.request.Request(url, method=method, headers=headers or {}, data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+
+
+def test_page_and_static(server):
+    assert call(server + "/")[0] == 200
+    assert call(server + "/static/app.js")[0] == 200
+
+
+def test_no_traversal_or_company_files(server):
+    for path in ("/static/../server.py", "/static/%2e%2e/server.py", "/static/../../../pyproject.toml", "/etc/passwd"):
+        assert call(server + path)[0] == 404, path
+
+
+def test_foreign_host_is_refused(server):
+    assert call(server + "/api/status", headers={"Host": "evil.example.com"})[0] == 403
+
+
+def test_writes_need_the_page_origin(server):
+    assert call(server + "/api/open", "POST", {"Content-Type": "application/json"}, {"rel": "x"})[0] == 403
+    assert call(server + "/api/open", "POST", {"Origin": "http://evil.example.com"}, {"rel": "x"})[0] == 403
+    status, body = call(server + "/api/open", "POST", {"Origin": server, "Content-Type": "application/json"}, {"rel": "../../etc/passwd"})
+    assert status == 400 and b"isn't in the index" in body
+
+
+def test_page_loads_nothing_from_the_internet():
+    """Everything the page needs is vendored (works with Wi-Fi off)."""
+    for page in STATIC.rglob("*"):
+        if page.suffix in (".html", ".css") or (page.suffix == ".js" and "vendor" not in page.parts):
+            text = page.read_text()
+            assert not re.search(r"""(src|href)\s*=\s*["']https?://|@import\s+url\(\s*["']?https?://|fetch\(\s*["']https?://""", text), page

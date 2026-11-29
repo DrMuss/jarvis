@@ -47,6 +47,7 @@ uv run jarvis chat                       # spoken conversation; 'open 2', 'show 
 uv run jarvis search "cooling-off"       # raw search results, no answer
 uv run jarvis voicecheck                 # hear the voice; reports time to first audio and any gaps (--mute: silent)
 uv run jarvis listen                     # hands-free: "Hey Jarvis" or Enter, then ask; "stop" interrupts (headphones best)
+uv run jarvis serve --listen --open      # companion page with the galaxy on http://127.0.0.1:4700 (this Mac only)
 uv run jarvis versions scan              # propose current vs superseded documents (read-only)
 uv run jarvis eval --answers --repeat 3  # check answer quality against eval/golden.yaml
 ```

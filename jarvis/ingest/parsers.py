@@ -12,7 +12,7 @@ from pathlib import Path
 
 PARSER_VERSION = "2"  # bump to force every card to be regenerated
 # Per-type versions on top of PARSER_VERSION: bump one to re-process only that type.
-TYPE_VERSIONS = {".md": "4", ".markdown": "4"}  # 3-4: lenient frontmatter (wiki-links broke strict YAML)
+TYPE_VERSIONS = {".md": "5", ".markdown": "5"}  # 3-4: lenient frontmatter; 5: filename title when no frontmatter title
 
 
 def version_for(ext: str) -> str:
@@ -91,7 +91,9 @@ def _markdown(path: Path) -> Parsed:
         lenient = lenient_frontmatter(raw)
         meta, body = lenient if lenient else ({}, raw)
     meta = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in meta.items()}
-    title = str(meta.get("title") or _first_heading(body) or clean_title(path.stem))
+    # No frontmatter title: the filename beats the first heading, which is often a company name
+    # ("SILVATREE EXCHANGE LTD") or a section ("Definitions and Interpretations").
+    title = str(meta.get("title") or clean_title(path.stem.replace("-", " ")).capitalize() if not meta.get("title") else meta["title"])
     return Parsed(body, title, meta, parser="frontmatter")
 
 

@@ -72,6 +72,7 @@ class Preflight:
         self.check("Credential values are redacted before the brain sees them", self.redaction)
         self.check("Version registry is consistent", self.registry, warn_only=True)
         self.check("Brain endpoint is this machine", self.local_endpoint)
+        self.check("Companion page loads nothing from the internet", self.page_local)
         if not self.quick:
             self.printer("\nVoice and ears")
             self.check("Voice renders real audio", self.voice)
@@ -210,6 +211,19 @@ class Preflight:
         host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
         local = re.match(r"^(https?://)?(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(:\d+)?/?$", host)
         self.record(PASS if local else FAIL, "Brain endpoint is this machine", host)
+
+    def page_local(self) -> None:
+        from jarvis.web.server import STATIC
+
+        external = []
+        for page in STATIC.rglob("*"):
+            if page.suffix in (".html", ".css") or (page.suffix == ".js" and "vendor" not in page.parts):
+                if re.search(r"""(src|href)\s*=\s*["']https?://|@import\s+url\(\s*["']?https?://|fetch\(\s*["']https?://""", page.read_text()):
+                    external.append(page.name)
+        vendored = (STATIC / "vendor" / "VERSIONS.txt").exists()
+        ok = not external and vendored
+        self.record(PASS if ok else FAIL, "Companion page loads nothing from the internet",
+                    "external references in: " + ", ".join(external) if external else ("3D library vendored, pinned in vendor/VERSIONS.txt" if vendored else "vendor/VERSIONS.txt missing"))
 
     # ---- voice and ears
     def _voice_(self):

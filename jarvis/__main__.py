@@ -168,6 +168,33 @@ def _print_speech(stats, started: float) -> None:
 
 
 @app.command()
+def serve(
+    port: int = typer.Option(4700, help="Port on 127.0.0.1."),
+    listen: bool = typer.Option(False, "--listen", help="Also run the voice loop ('Hey Jarvis'); the page shows it live."),
+    mute: bool = MUTE_OPT,
+    open_browser: bool = typer.Option(False, "--open", help="Open the page in your browser."),
+    root: Optional[str] = typer.Option(None),
+) -> None:
+    """The companion page: galaxy, questions, live voice conversation. Only on this Mac (127.0.0.1)."""
+    import webbrowser
+
+    from jarvis.web.server import serve as run_server
+
+    settings = load_settings(root)
+
+    def ready(url: str) -> None:
+        console.print(f"[bold]Jarvis page:[/] {url}  [dim](only reachable from this Mac · Ctrl+C to stop)[/]")
+        if open_browser:
+            webbrowser.open(url)
+
+    with console.status("Building the galaxy"):
+        from jarvis.web.galaxy import load
+
+        load(settings)
+    run_server(settings, port=port, listen=listen, mute=mute, on_ready=ready)
+
+
+@app.command()
 def preflight(
     quick: bool = typer.Option(False, "--quick", help="Skip the voice and ears checks (brain, index and safety only)."),
     root: Optional[str] = typer.Option(None),
