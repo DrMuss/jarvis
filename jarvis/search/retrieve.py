@@ -90,30 +90,9 @@ def search(settings: Settings, query: str, k: int = 8, store: Store | None = Non
                         entry.get("superseded_by") or entry.get("copy_of") or "", row["sha256"], row.get("last_reviewed") or ""))
         if len(hits) == k:
             break
-    hits = _ensure_each_query(hits, per_query_top, rows_by_id, versions)
-    return _ensure_official(hits, scored, versions)
-
-
-def _is_official(row: dict) -> bool:
-    return row["authority"].endswith("canonical") or row["rel"].startswith(OFFICIAL_PREFIXES)
-
-
-def _ensure_official(hits: list[Hit], scored: list, versions: dict) -> list[Hit]:
-    """Ground every answer in at least one current source of truth when one is among the candidates."""
-    def current_official(rel: str, authority: str, status: str) -> bool:
-        entry = versions.get(rel, {})
-        return (_is_official({"authority": authority, "rel": rel}) and status not in ("superseded", "near-copy")
-                and not entry.get("based_on_superseded") and entry.get("status") != "derived-from-superseded")
-
-    if not hits or any(current_official(h.rel, h.authority, h.status) for h in hits):
-        return hits
-    for score, row, entry in scored:
-        if current_official(row["rel"], row["authority"], entry.get("status", "")):
-            hits[-1] = Hit(row["rel"], row["title"], row["heading"], row["page"], row["text"], score, row["authority"], row["era"],
-                           entry.get("status", ""), entry.get("superseded_by") or entry.get("copy_of") or "", row["sha256"],
-                           row.get("last_reviewed") or "")
-            break
-    return hits
+    # (Tried 2026-11-29: forcing one current official source into every result set. It hurt the
+    # golden set (blended-cash, bbx-guarantee 3/3 → 0/3) by evicting the passage that held the answer; removed.)
+    return _ensure_each_query(hits, per_query_top, rows_by_id, versions)
 
 
 def _ensure_each_query(hits: list[Hit], per_query_top: list[list[str]], rows_by_id: dict, versions: dict) -> list[Hit]:

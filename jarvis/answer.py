@@ -198,17 +198,6 @@ def expand_short_documents(store: Store, hits: list[Hit]) -> list[Hit]:
     return out
 
 
-def order_for_reading(hits: list[Hit], versions: dict) -> list[Hit]:
-    """The brain reads top to bottom: current official sources first, then the rest, out-of-date last.
-    Stable within each group, so relevance order is otherwise kept."""
-    def group(h: Hit) -> int:
-        status = versions.get(h.rel, {}).get("status", h.status)
-        if status in ("superseded", "near-copy") or versions.get(h.rel, {}).get("based_on_superseded"):
-            return 2
-        return 0 if is_official(h) and not _org(h) else 1
-    return sorted(hits, key=group)
-
-
 def short_label(label: str) -> str:
     """The label for the screen: the long out-of-date explanation is for the brain."""
     return label.split(". Its explanations")[0].replace("WRITTEN FROM AN OUT-OF-DATE SOURCE: ", "based on ")
@@ -239,7 +228,7 @@ def ask(settings: Settings, question: str, history: list[dict] | None = None, st
     timings["search"] = time.perf_counter() - t1
     hits = expand_short_documents(store, hits)
     hits += follow_clause_references(store, hits)
-    hits = order_for_reading(hits, registry.load(settings))
+    # (Tried 2026-11-29: reordering sources official-first. It made answers worse on the golden set; removed.)
     versions = registry.load(settings)
     sources = [Source(i, h, label_for(h, versions, settings.root)) for i, h in enumerate(hits, start=1)]
 

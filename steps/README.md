@@ -37,6 +37,19 @@ Re-check later without reinstalling:
 uv run python steps/phase-0/verify.py
 ```
 
+## Using Jarvis (after Phase 0)
+
+```bash
+uv run jarvis index                      # build/update the search index (first run: a few minutes)
+uv run jarvis ask "What is the monthly platform fee?"
+uv run jarvis chat                       # conversation; 'open 2', 'show 1 in finder', 'quit'
+uv run jarvis search "cooling-off"       # raw search results, no answer
+uv run jarvis versions scan              # propose current vs superseded documents (read-only)
+uv run jarvis eval --answers --repeat 3  # check answer quality against eval/golden.yaml
+```
+
+The version decisions (`_jarvis/versions/registry.yaml`) live in the company folder, so everyone's Jarvis treats the same documents as current. The search index lives on each Mac.
+
 ## Privacy
 Everything runs on your Mac. The internet is needed only for the one-time downloads above. After that, Jarvis works with Wi-Fi off.
 

@@ -423,6 +423,23 @@ Golden retrieval over the whole folder: **10/16 hit@5** (11/15 within `silvatree
 - Follow-ups use a short conversation history. "Open it" or "open number two" runs `open <path>` and returns a receipt.
 - **Check:** `jarvis eval` runs **`eval/golden.yaml`** (15 questions on SPRs, fees, T&Cs, BBX, Bartercard and the Introducer Agreement, plus one control question that must be refused). It scores retrieval (expected file in the top 5) and answers (required facts present, forbidden ones absent). Targets: retrieval at least 13/15, answers at least 12/15, the control question refused, and **platform-fee-current must pass**. Also print seconds per answer. Re-run after every retrieval or prompt change.
 
+**Phase 2 build notes (29 Nov 2026):**
+- `uv run jarvis ask "…"` and `uv run jarvis chat` (follow-ups; `open 2`, `open it`, `show 1 in finder`, each with a receipt). Typical answer: plan 0.4 s + search 0.2 s + think 2–3 s ≈ **3 s** to a complete text answer, streamed as it is written.
+- **Pipeline:** rule-based filters ("in the Legal-and-Terms folder", "spreadsheets only") → the local brain plans 1–3 searches in document vocabulary (and resolves follow-ups) → hybrid search per query, fused on real scores → version-aware labels → short notes read whole, clause references followed ("Clause 50.4") → persona (245 words, stable first) + sources + question.
+- **Source labels the brain sees:** `OFFICIAL source of truth`, `LATEST VERSION of this document`, `SUPERSEDED by …`, `WRITTEN FROM AN OUT-OF-DATE SOURCE` (frontmatter `source:` names a superseded document), `REFERENCE: BBX rules, not Silvatree's`, plus version and date.
+- **Safety:** credential-shaped values are redacted before the brain sees any source. Two SilvaPay setup documents contain a sandbox API key and a sandbox login; they are redacted in answers and left untouched on disk.
+- **Bugs found on the way, each with a test or an eval that now catches it:** frontmatter with wiki-links silently dropped (33 notes lost their metadata); headings invisible to keyword search; sources cut at 1,800 characters (Bartercard rule 22.1 sat past the cut); multi-query fusion discarding relevance scores (one rank step separated "top in both lists" from "found once"); ranking boosts worth ~9 positions; `keep_alive="-1"` rejected by Ollama; a rescan wiping reviewed decisions.
+- **Tried and removed** because the golden set got worse: reordering sources official-first, and forcing one official source into every result set (blended-cash and bbx-guarantee fell from 3/3 to 0/3).
+- **Evaluation:** `jarvis eval` (retrieval) and `jarvis eval --answers --repeat 3` (a local judge that quotes evidence; core facts must all be present, details are scored separately).
+  - Retrieval: **15/16** hit@5.
+  - Answers: **14/17 core-correct in each of 3 rounds** (always right 14, sometimes 0, never 3). Includes the control question (refuses, no leak) and the current platform fee (£20, v7.3) every time.
+  - The golden set was corrected twice where Jarvis was right and the expectation was stale (v7.3 SPR mechanism, the current equity-based Introducer Agreement). Each change is noted in its header.
+- **Known weaknesses (honest list):**
+  1. **Stale knowledgebase notes win on their own topic.** `canonical_facts/spr_mechanism.md` (v7.1, three-stage) beats `fee-schedule.md` (v7.3, two-stage). **Fix: update the 8 notes written from `fee_schedule_v7.1.md` to v7.3.** Jarvis can draft these as a branch in `silvatree-docs`; this belongs with the planned knowledgebase reconciliation.
+  2. **Comparison follow-ups about fees** ("…compared to BBX?") can ground on sales or partner documents with older or partner-specific figures. Direct questions are reliable.
+  3. **The Bartercard credit-line rule** is retrieved for the Bartercard half of the question but not reliably used. The answer says the documents don't state it; at least it doesn't invent it.
+  4. **Two different introducer agreements:** Jarvis names the one it uses (Capacity Consultant) but doesn't reliably mention the other (the equity-based Introducing Partner agreement).
+
 ### Phase 3: Voice out
 - Kokoro in-process, loaded and warmed at start. Sentence-packed ~170-character chunks with the next one prefetched (no mid-sentence gaps). Disk cache for repeated lines. A single `play()` function enforces `mute`.
 - Streaming: start TTS on the first full sentence chunk while the LLM keeps generating.
