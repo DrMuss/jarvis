@@ -445,6 +445,14 @@ Golden retrieval over the whole folder: **10/16 hit@5** (11/15 within `silvatree
 - Streaming: start TTS on the first full sentence chunk while the LLM keeps generating.
 - **Check:** speak a 10-word and an 80-word answer, print time to first audio, and confirm no gap between chunks.
 
+**Phase 3 build notes (29 Nov 2026):**
+- `jarvis ask` and `jarvis chat` speak by default (`--no-voice` to turn it off; `--mute` synthesises and times everything but plays nothing, for testing). In chat, "quiet" / "speak up" toggle the voice and **Ctrl+C stops Jarvis mid-sentence** (until Phase 4 gives him ears). `jarvis voicecheck` runs the Phase 3 check.
+- **Pipeline:** streamed tokens → `StreamPacker` (complete citations stripped, sentences cut as they finish, never split) → `Speaker.say` → synth thread (Kokoro `bm_george`, British English, disk cache) running ahead of playback → the one `play()`, which enforces mute.
+- **Speech text:** SILVA → "Silva", v7.3 → "version 7 point 3", T&Cs → "terms and conditions", emails read as "at … dot …", citations and markdown removed. £ amounts, percentages, clause numbers and acronyms (TAE, SPR, BBX, HMRC) were already right in Kokoro.
+- **First chunk: deviation from the PDF, measured.** The PDF says to wait for a full ~170-character chunk. Measured on 4 real questions: full chunk first → first audio **3.76 s** median; first whole sentence (≥40 chars) → **1.06 s**; **0 gaps either way**, because the brain finishes writing long before the first sentence has been spoken. Default: first whole sentence. Sentences are still never split, and the gap counter stays in every `voicecheck`, so a slower Mac that develops gaps will show it.
+- **Voice check (muted, real timings):** 10-word line → first audio 0.6 s (0.05 s cached); 80-word line → 4 chunks, 31 s of speech, **no gaps**; real question → speaking about 1 s after asking.
+- **Not built (from the PDF), on purpose:** the keep-warm timer (Kokoro lives in-process and stays loaded); VoiceStudio/voice cloning (Phase 7); the browser-voice fallback (there is no browser).
+
 ### Phase 4: Voice in (`jarvis listen`)
 - Always-on `hey_jarvis` wake word. Push-to-talk key as backup. Silero VAD with `SILENCE_MS` / `FINISH_MS` finish window. Parakeet transcription.
 - Status line: `listening → heard: "…" → searching → thinking → speaking`.

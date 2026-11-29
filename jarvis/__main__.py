@@ -96,21 +96,119 @@ def _show_answer(answer, streamed: bool) -> None:
                   + (f" · filters: {answer.plan.where()}" if answer.plan and answer.plan.where() else "") + "[/dim]")
 
 
+_VOICE = None
+
+
+def _voice(settings):
+    """One Kokoro instance per process, loaded and warmed on first use."""
+    global _VOICE
+    if _VOICE is None:
+        from jarvis.voice.tts import Voice
+
+        with console.status("Warming up the voice"):
+            _VOICE = Voice(settings.data_dir / "tts-cache").load()
+    return _VOICE
+
+
+def _speaking_callback(settings, voice_on: bool, mute: bool):
+    """(on_token, finish) for an answer: print as it streams and, if voice is on, speak whole chunks."""
+    from jarvis.voice.speech_text import FIRST_CHUNK_MIN, StreamPacker
+    from jarvis.voice.tts import Speaker
+
+    printer = lambda piece: console.print(piece, end="", style="bold", markup=False, highlight=False)  # noqa: E731
+    if not voice_on:
+        return printer, lambda: None
+    speaker, packer = Speaker(_voice(settings), mute=mute), StreamPacker(first_chunk_min=FIRST_CHUNK_MIN)
+
+    def on_token(piece: str) -> None:
+        printer(piece)
+        for chunk in packer.feed(piece):
+            speaker.say(chunk)
+
+    def finish():
+        for chunk in packer.flush():
+            speaker.say(chunk)
+        try:
+            return speaker.finish()
+        except KeyboardInterrupt:     # Ctrl+C: stop speaking now
+            speaker.stop()
+            console.print("[dim](stopped)[/]")
+            return speaker.stats
+
+    return on_token, finish
+
+
+VOICE_OPT = typer.Option(True, "--voice/--no-voice", help="Speak the answer.")
+MUTE_OPT = typer.Option(False, "--mute", help="Synthesise and time the speech but play nothing (for testing).")
+
+
 @app.command()
-def ask(question: str, root: Optional[str] = typer.Option(None)) -> None:
-    """Ask one question; get a short answer with numbered sources."""
+def ask(question: str, voice: bool = VOICE_OPT, mute: bool = MUTE_OPT, root: Optional[str] = typer.Option(None)) -> None:
+    """Ask one question; get a short (spoken) answer with numbered sources."""
+    import time
+
     from jarvis.answer import ask as run_ask
 
     settings = load_settings(root)
+    on_token, finish = _speaking_callback(settings, voice, mute)
     console.print()
-    answer = run_ask(settings, question, on_token=lambda piece: console.print(piece, end="", style="bold", markup=False, highlight=False))
+    started = time.perf_counter()
+    answer = run_ask(settings, question, on_token=on_token)
     console.print()
+    stats = finish()
     _show_answer(answer, streamed=True)
+    if stats:
+        _print_speech(stats, started)
+
+
+def _print_speech(stats, started: float) -> None:
+    first = f"{stats.first_audio_at - started:.2f}s after asking" if stats.first_audio_at else "n/a"
+    gaps = "no gaps" if not stats.underruns else f"[yellow]{stats.underruns} gap(s), {stats.underrun_seconds:.2f}s[/]"
+    console.print(f"[dim]voice: first audio {first} · {stats.chunks} chunk(s), {stats.audio_seconds:.1f}s of speech · {gaps}[/dim]")
 
 
 @app.command()
-def chat(root: Optional[str] = typer.Option(None)) -> None:
-    """A conversation: follow-ups remember the last few turns. 'open 2', 'open it', 'show 3 in finder', 'quit'."""
+def voicecheck(mute: bool = MUTE_OPT, root: Optional[str] = typer.Option(None)) -> None:
+    """Phase 3 check: time to first audio and gaps, for a short line, a long line, and a real answer."""
+    import time
+
+    from jarvis.answer import ask as run_ask
+    from jarvis.voice.speech_text import pack, sentences, speakable
+    from jarvis.voice.tts import Speaker
+
+    settings = load_settings(root)
+    voice = _voice(settings)
+    short = "Good evening, sir. The local voice is ready when you are."
+    long = ("One would hope the paperwork is less taxing than the subject, sir. The joining fee is two percent of a "
+            "member's declared Targeted Annual Expenses, with a minimum of two hundred pounds and a maximum of six "
+            "thousand. It is paid once, in pounds sterling, on admission. A new member may cancel within ten business "
+            "days of activation and receive a full refund. After that, the fee is non-refundable, save where the law "
+            "requires otherwise, or under the service satisfaction guarantee.")
+    for label, text in (("10-word line", short), ("80-word line", long)):
+        for attempt in ("first time", "cached"):
+            speaker = Speaker(voice, mute=mute)
+            started = time.perf_counter()
+            for chunk in pack(sentences(speakable(text))):
+                speaker.say(chunk)
+            stats = speaker.finish()
+            console.print(f"[bold]{label}[/] ({len(text.split())} words, {attempt}): first audio "
+                          f"{stats.first_audio_at - started:.2f}s · {stats.chunks} chunks · {stats.audio_seconds:.1f}s speech · "
+                          f"{'no gaps' if not stats.underruns else f'{stats.underruns} gaps ({stats.underrun_seconds:.2f}s)'}")
+    on_token, finish = _speaking_callback(settings, True, mute)
+    started = time.perf_counter()
+    console.print("\n[bold]Real question[/] (brain streaming into the voice):")
+    run_ask(settings, "What is the monthly platform fee?", on_token=on_token)
+    console.print()
+    _print_speech(finish(), started)
+    if mute:
+        console.print("[dim](muted: timings are real, nothing was played)[/]")
+
+
+
+@app.command()
+def chat(voice: bool = VOICE_OPT, mute: bool = MUTE_OPT, root: Optional[str] = typer.Option(None)) -> None:
+    """A conversation: follow-ups remember the last few turns. 'open 2', 'open it', 'show 3 in finder', 'quiet', 'speak up', 'quit'.
+    Ctrl+C while Jarvis is speaking stops him."""
     from jarvis.actions import open_file, parse_open
     from jarvis.answer import ask as run_ask
     from jarvis.index.store import Store
@@ -120,7 +218,10 @@ def chat(root: Optional[str] = typer.Option(None)) -> None:
     history: list[dict] = []
     last = None
     console.print("[bold]Jarvis[/] at your service. Ask about anything in "
-                  f"{settings.root}. Type 'open 2', 'open it', 'show 1 in finder', or 'quit'.\n")
+                  f"{settings.root}. Type 'open 2', 'open it', 'show 1 in finder', 'quiet', 'speak up', or 'quit'."
+                  + (" Ctrl+C stops me mid-sentence." if voice else "") + "\n")
+    if voice:
+        _voice(settings)  # warm before the first question, not during it
     while True:
         try:
             question = console.input("[bold cyan]you ›[/] ").strip()
@@ -131,6 +232,15 @@ def chat(root: Optional[str] = typer.Option(None)) -> None:
         if question.lower() in {"quit", "exit", "bye", "goodbye"}:
             console.print("Very good. I shall be here.")
             break
+        if question.lower().strip(" .!") in {"quiet", "be quiet", "mute", "silence", "hush"}:
+            voice = False
+            console.print("As you wish. I shall confine myself to the page.")
+            continue
+        if question.lower().strip(" .!") in {"speak up", "unmute", "talk to me", "voice on", "speak"}:
+            voice = True
+            _voice(settings)
+            console.print("Very good, sir. I shall speak again.")
+            continue
         command = parse_open(question)
         if command is not None:
             number, reveal = command
@@ -149,9 +259,10 @@ def chat(root: Optional[str] = typer.Option(None)) -> None:
             console.print(receipt.message if receipt.ok else f"[red]{receipt.message}[/]")
             continue
         console.print("[bold]jarvis ›[/] ", end="")
-        last = run_ask(settings, question, history=history, store=store,
-                       on_token=lambda piece: console.print(piece, end="", style="bold", markup=False, highlight=False))
+        on_token, finish = _speaking_callback(settings, voice, mute)
+        last = run_ask(settings, question, history=history, store=store, on_token=on_token)
         console.print()
+        finish()
         _show_answer(last, streamed=True)
         console.print()
         history += [{"role": "user", "content": last.plan.standalone if last.plan else question},
