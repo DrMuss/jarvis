@@ -517,6 +517,16 @@ Adapted from PDF Prompt 07. Real calls only, no mocks:
 Adapted from PDF Prompt 08: run a full turn (STT → search → LLM → TTS) while recording every outbound socket (wrap `socket.create_connection` and check `lsof -i -p <pid>`). The drill passes only if every host is local. It also prints the honest list of features that would need the internet (currently: none; model downloads happen only at install time; set `HF_HUB_OFFLINE=1` at runtime).
 - **Check:** run it with Wi-Fi off; it must still answer.
 
+**Phase 6 build notes (29 Nov 2026):**
+- **Offline by default:** `jarvis/__init__.py` sets `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1` and turns telemetry off for every `jarvis` command. Install and verify don't import the package, so they can still download; `JARVIS_ALLOW_DOWNLOADS=1` is the escape hatch. Preflight passes 19/19 with this on.
+- **The watcher (`jarvis/netwatch.py`)** has two layers: Python's socket connect and DNS calls are wrapped (logging host, port and the line of code), and `lsof` is sampled every 0.2 s for Jarvis's process **and the Ollama server** (a separate app), so connections made outside Python are seen too.
+- **`uv run jarvis drill`** watches one spoken turn (synthetic voice → wake word → finish window → Whisper → plan → search → brain → muted voice) and one typed turn through the page server. Result: **40 s watched, 343 connection observations (python 5, lsof:jarvis 95, lsof:ollama 243), every one to 127.0.0.1. DRILL: PASS · outside hosts: 0.**
+- **Self-test instead of "go cloud":** there is no cloud brain to switch on, so the drill proves the watcher can see an outside connection by attempting 192.0.2.1:9 (TEST-NET-1, reserved, never routed; no data can leave). Both layers caught it. If the self-test ever misses, the drill fails.
+- **The honest list, read from the code:** URLs plus commands that use the internet without a URL in the code (`brew install`, `ollama pull`, `uv sync`, `from_pretrained`, `JARVIS_ALLOW_DOWNLOADS`). Every item is install-time (`steps/phase-0`) or the escape hatch. At runtime: nothing. The page's Content-Security-Policy allows only `'self'`.
+- **Preflight gained** "A watched answer stays on this machine" (a light drill around one answer, checking offline mode): **20 checks**.
+- **Wi-Fi-off script:** `steps/phase-6/wifi-off-drill.md` (four steps, and what you should see and hear).
+- **Outside Jarvis's control:** the Ollama app checks for its own updates. No connection was observed during the drill, but its auto-update setting lives in the Ollama menu-bar app.
+
 ### Phase 7: Optional extras (pick later)
 1. **"Remember that…"** writes one `.md` per note to `<root>/_jarvis/captures/` (timestamp + author in the name, frontmatter as in 6b) and indexes it immediately, so the next question can find it. **"Note to self…"** writes to the local `personal-notes/`. Both confirm with a receipt and never fail silently. (Could be promoted earlier if you want it sooner.)
 2. **OCR** for scanned PDFs via `ocrmac` (Apple Vision, local).

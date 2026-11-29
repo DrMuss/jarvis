@@ -73,6 +73,7 @@ class Preflight:
         self.check("Version registry is consistent", self.registry, warn_only=True)
         self.check("Brain endpoint is this machine", self.local_endpoint)
         self.check("Companion page loads nothing from the internet", self.page_local)
+        self.check("A watched answer stays on this machine", self.stays_local)
         if not self.quick:
             self.printer("\nVoice and ears")
             self.check("Voice renders real audio", self.voice)
@@ -211,6 +212,20 @@ class Preflight:
         host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
         local = re.match(r"^(https?://)?(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(:\d+)?/?$", host)
         self.record(PASS if local else FAIL, "Brain endpoint is this machine", host)
+
+    def stays_local(self) -> None:
+        """A light drill: watch one search + answer (the full spoken drill is `jarvis drill`)."""
+        from jarvis.answer import ask
+        from jarvis.netwatch import Watcher
+
+        offline = os.environ.get("HF_HUB_OFFLINE") == "1"
+        with Watcher() as watcher:
+            ask(self.settings, "What happens to members' SILVA if Silvatree goes bust?", store=self._store_())
+            time.sleep(0.3)
+        external = watcher.external()
+        problems = [f"{c.host}:{c.port} ({c.via})" for c in external] + ([] if offline else ["HF_HUB_OFFLINE is not set"])
+        self.record(FAIL if external else (WARN if problems else PASS), "A watched answer stays on this machine",
+                    "; ".join(problems) or f"{len(watcher.connections)} connections observed, all to 127.0.0.1 · offline mode on")
 
     def page_local(self) -> None:
         from jarvis.web.server import STATIC

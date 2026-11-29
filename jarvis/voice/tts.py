@@ -45,6 +45,9 @@ class Voice:
                 from mlx_audio.tts.utils import load
 
                 self._model = load(self.model_id)
+                import logging
+
+                logging.getLogger("phonemizer").disabled = True   # harmless "words count mismatch" noise
                 self._render("Ready.")   # warm: the first real line must not pay the compile cost
         return self
 

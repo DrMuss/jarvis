@@ -195,6 +195,19 @@ def serve(
 
 
 @app.command()
+def drill(root: Optional[str] = typer.Option(None)) -> None:
+    """Prove a conversation never leaves this machine (watched spoken + typed turn). Exit 1 if anything does."""
+    import logging
+    import warnings
+
+    from jarvis.drill import run as run_drill
+
+    warnings.filterwarnings("ignore")
+    logging.getLogger("phonemizer").setLevel(logging.ERROR)
+    raise typer.Exit(run_drill(load_settings(root), log=lambda line: console.print(line, markup=False, highlight=False)))
+
+
+@app.command()
 def preflight(
     quick: bool = typer.Option(False, "--quick", help="Skip the voice and ears checks (brain, index and safety only)."),
     root: Optional[str] = typer.Option(None),
