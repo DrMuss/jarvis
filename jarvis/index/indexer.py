@@ -178,7 +178,8 @@ def run_index(settings: Settings, subdir: str | None = None, limit: int | None =
                                  kind="content", status="twin", original_of=twin_shas[sha], chars=0, n_chunks=0,
                                  indexed_at=_now())
             continue
-        if doc and doc["status"] in ("indexed", "empty") and doc["primary_rel"] == primary and doc["parser_version"] == PARSER_VERSION:
+        if (doc and doc["status"] in ("indexed", "empty") and doc["primary_rel"] == primary
+                and doc["parser_version"] == PARSER_VERSION and not doc["needs_ocr"]):
             report.docs_unchanged += 1
             continue
         todo.append((sha, primary))

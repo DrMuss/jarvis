@@ -36,6 +36,8 @@ def cached_body(path: Path, sha256: str) -> str | None:
     post = read_card(path)
     if post is None or post.metadata.get("source_sha256") != sha256 or str(post.metadata.get("parser_version")) != PARSER_VERSION:
         return None
+    if post.metadata.get("needs_ocr"):  # an unreadable scan: always retry (OCR may now be available)
+        return None
     body = post.content
     return body.split(GENERATED_NOTE, 1)[-1].lstrip("\n") if GENERATED_NOTE in body else body
 

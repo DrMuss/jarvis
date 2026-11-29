@@ -76,7 +76,35 @@ def _pdf(path: Path) -> Parsed:
     text = "\n\n".join(pages_text)
     words = len(re.findall(r"[A-Za-z]{2,}", text))
     title = clean_title(path.stem)
-    return Parsed(text, title, pages=len(pages_text), needs_ocr=words < 20 * max(1, min(len(pages_text), 3)), parser="pdfminer")
+    if words >= 20 * max(1, min(len(pages_text), 3)):
+        return Parsed(text, title, pages=len(pages_text), parser="pdfminer")
+    try:  # little or no text layer: a scan
+        ocr_pages = _ocr_pdf(path)
+    except Exception as exc:  # noqa: BLE001 - keep the run going, report the scan as unreadable
+        return Parsed(text, title, pages=len(pages_text), needs_ocr=True, parser=f"pdfminer (ocr failed: {type(exc).__name__})")
+    ocr_text = "\n\n".join(f"<!-- page {i} -->\n{page}" for i, page in enumerate(ocr_pages, start=1))
+    ocr_words = len(re.findall(r"[A-Za-z]{2,}", ocr_text))
+    return Parsed(ocr_text if ocr_words > words else text, title, pages=len(pages_text),
+                  needs_ocr=ocr_words < 10, parser="ocr (apple vision)")
+
+
+OCR_MAX_PAGES = 60
+
+
+def _ocr_pdf(path: Path) -> list[str]:
+    """Scanned PDF → text per page with Apple Vision (on-device, offline)."""
+    import pypdfium2 as pdfium
+    from ocrmac import ocrmac
+
+    pages: list[str] = []
+    pdf = pdfium.PdfDocument(str(path))
+    for index in range(min(len(pdf), OCR_MAX_PAGES)):
+        image = pdf[index].render(scale=2.5).to_pil()
+        lines = ocrmac.OCR(image, recognition_level="accurate", language_preference=["en-US"]).recognize()
+        # Vision boxes are (x, y, w, h) from the bottom-left: read top-to-bottom, then left-to-right.
+        lines.sort(key=lambda r: (-round(r[2][1] + r[2][3], 2), r[2][0]))
+        pages.append("\n".join(text for text, confidence, _ in lines if confidence >= 0.3))
+    return pages
 
 
 def _markitdown(path: Path) -> Parsed:
