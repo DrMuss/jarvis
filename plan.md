@@ -461,6 +461,28 @@ Golden retrieval over the whole folder: **10/16 hit@5** (11/15 within `silvatree
 - Jargon test: say "Silvatree", "Zignuts", "Dins", "EWOR". If Parakeet misses them, switch the config to Whisper with an initial prompt and compare.
 - **Check:** a spoken test script: a mid-sentence pause (finish window), one sentence with no wake word (must be ignored), and measured seconds from end of speech to transcript.
 
+**Phase 4 build notes (29 Nov 2026):**
+- `uv run jarvis listen`: say **"Hey Jarvis"** then your question, or press **Enter** (push-to-talk). While he speaks, **"stop"/"wait"/"hold on"**, "Hey Jarvis" or Enter interrupt him. After each answer there's a **6 s follow-up window** with no wake word needed. Voice commands: "quiet", "speak up", "open number two", "show it in Finder", "never mind". `--file x.wav` feeds a recording instead of the microphone (how it is tested); `JARVIS_DEBUG_EARS=1` traces every ears event.
+- **Ears pipeline:** 80 ms frames → openWakeWord `hey_jarvis` + Silero VAD (both bundled, CPU, tiny) → capture with 240 ms pre-roll → `SILENCE_MS`=700 then `FINISH_MS`=900 (PDF values, named constants at the top of `voice/ears.py`) → Whisper starts transcribing at the 700 ms pause and is used only if no more speech follows.
+- **STT: changed from Parakeet to Whisper large-v3-turbo + a vocabulary hint, measured.** On 20 synthetic questions full of company terms, Parakeet heard "Silvertree" every time and missed Zignuts, Bartercard, T&Cs and SEIS. Whisper with the hint got nearly all of them, at 0.25 s vs 0.08 s. A small correction list fixes the rest ("silver purchase request" → "Silva …"), and a leading "Hey Jarvis" is stripped from transcripts.
+- **Tested without a human:** Kokoro voices other than Jarvis's stand in for the user (openWakeWord scores 0.99–1.00 on "Hey Jarvis" for every voice tried, 0.00 without it). Covered:
+  - wake word + question (2 voices)
+  - no wake word → **no events, nothing transcribed**
+  - mid-sentence pause → one question (2 voices)
+  - "Hey Jarvis" alone → "Yes, sir?" → question
+  - "stop" while speaking → barge-in; his own long sentences → no barge-in
+  - follow-up inside the window → heard; after it closes → ignored
+  - a full 68 s conversation through `jarvis listen --file` (question, stop, follow-up, ignored sentence)
+- **Bugs found by those tests:**
+  - The wake word fires before "…vis" ends, so its tail was captured as a question. Now a burst under 600 ms right after waking is ignored, while continuous speech is kept (an earlier 300 ms blanket guard cut off "What is…").
+  - Errors in background work were silent; they are now always printed.
+  - SQLite refused use from the worker thread; the connection is now shared for reads.
+- **Measured (muted, real time):** transcript **1.68 s** after you stop talking (1.6 s of that is the deliberate finish window); first spoken word **2.6–4.2 s** after you stop; **0 gaps**.
+- **Speakers vs headphones:** designed for speakers. While he speaks, the wake threshold rises (0.85), "Hey Jarvis" in his own sentence is ignored, and only short utterances are checked for "stop". Headphones remove the problem entirely; `listen` prints this tip when the output is the built-in speakers.
+- **Privacy note on the follow-up window:** for 6 s after each answer, speech is accepted without the wake word, so a remark to a colleague in that window will be taken as a question. Set `FOLLOW_UP_MS = 0` in `voice/listen.py` to require the wake word every time.
+- **To tune after a day of real use (PDF advice), separately:** `SILENCE_MS` (how you pause) and `FINISH_MS` (how you think). Lowering `FINISH_MS` to ~500 would cut ~0.4 s from every turn if you rarely pause mid-sentence.
+- **Not yet tested:** the live microphone. macOS will ask for microphone permission the first time `jarvis listen` runs.
+
 ### Phase 5: Preflight and latency budget (`jarvis preflight`)
 Adapted from PDF Prompt 07. Real calls only, no mocks:
 - Ollama is up, configured models are present (print the pull command if not).

@@ -168,6 +168,24 @@ def _print_speech(stats, started: float) -> None:
 
 
 @app.command()
+def listen(
+    mute: bool = MUTE_OPT,
+    file: Optional[str] = typer.Option(None, help="Feed a 16 kHz mono WAV instead of the microphone (testing)."),
+    root: Optional[str] = typer.Option(None),
+) -> None:
+    """Hands-free: say "Hey Jarvis" (or press Enter), ask, hear the answer. 'stop' interrupts him."""
+    from pathlib import Path
+
+    from jarvis.voice.listen import run
+
+    settings = load_settings(root)
+    timings = run(settings, _voice(settings), mute=mute, file=Path(file) if file else None)
+    if file and timings:
+        for t in timings:
+            console.print(f"[dim]turn: heard {t['heard']:.2f}s · first word {t['first_audio']:.2f}s after speech ended · gaps {t['gaps']}[/]")
+
+
+@app.command()
 def voicecheck(mute: bool = MUTE_OPT, root: Optional[str] = typer.Option(None)) -> None:
     """Phase 3 check: time to first audio and gaps, for a short line, a long line, and a real answer."""
     import time

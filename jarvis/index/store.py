@@ -76,7 +76,8 @@ class Store:
     def __init__(self, data_dir: Path):
         data_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir = data_dir
-        self.db = sqlite3.connect(data_dir / "state.sqlite")
+        # check_same_thread=False: the voice loop answers on a worker thread (reads only; indexing writes on one thread)
+        self.db = sqlite3.connect(data_dir / "state.sqlite", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA_SQL)
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(docs)")}

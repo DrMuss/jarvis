@@ -45,6 +45,7 @@ uv run jarvis ask "What is the monthly platform fee?"
 uv run jarvis chat                       # spoken conversation; 'open 2', 'show 1 in finder', 'quiet', 'quit'; Ctrl+C stops speech
 uv run jarvis search "cooling-off"       # raw search results, no answer
 uv run jarvis voicecheck                 # hear the voice; reports time to first audio and any gaps (--mute: silent)
+uv run jarvis listen                     # hands-free: "Hey Jarvis" or Enter, then ask; "stop" interrupts (headphones best)
 uv run jarvis versions scan              # propose current vs superseded documents (read-only)
 uv run jarvis eval --answers --repeat 3  # check answer quality against eval/golden.yaml
 ```
