@@ -492,6 +492,16 @@ Adapted from PDF Prompt 07. Real calls only, no mocks:
 - Mute really is silent.
 - Final lines: `LATENCY BUDGET: hear X s · retrieve Y s · think Z s · first audio W s · total` and `N pass, N fail, N warn`. Exit non-zero on any failure.
 
+**Phase 5 build notes (29 Nov 2026):**
+- `uv run jarvis preflight` (or `--quick` for brain, index and safety only): **18 checks**, real calls, exit 1 on any FAIL; the report is saved to `last-preflight.json`.
+  - **Brain and index:** Ollama and models present (prints the `ollama pull` command if not); index exists and **is current** (walks the folder and reports new or changed files); search finds the T&Cs; a real answer is cited and states the current £20 fee, never £30 as current; the persona is within budget.
+  - **Safety:** no forbidden folder inside the root; no credential-pattern files indexed; **every passage mentioning passwords or keys is redacted** before the brain sees it (22 of 22); registry paths still exist and every family has a canonical; the brain endpoint is localhost.
+  - **Voice and ears:** real audio rendered; **mute law** (a muted speaker never opens the device); **the loop** (Jarvis's voice → Whisper → the same words, 100%); wake word fires on "Hey Jarvis" (1.00) and not on a plain sentence (0.00); the answer streams into the voice with first-word time and gap count; mic and speakers present; voice and ears models cached for offline use; disk space.
+- **Result on this Mac:** `LATENCY BUDGET: wait for you to finish 1.6s · hear 0.23s (during the wait; adds 0.00s) · plan+search+first sentence+voice 1.01s · = first word 2.6s after you stop talking` · `SUMMARY: 18 pass, 0 fail, 0 warn` (identical on two consecutive runs).
+- **The budget is honest about overlap:** transcription starts at the 700 ms pause, so it runs inside the 900 ms finish window and adds nothing. The first transcription after loading takes ~1.2 s (one-off compile), so preflight measures a warm pass. The biggest remaining cost is the deliberate 1.6 s wait for you to finish; `FINISH_MS` is the lever.
+- **It fails when it should** (`tests/test_preflight.py`): empty index → FAIL with exit 1; a `_SECURITY-DO-NOT-SHARE` folder inside the root → FAIL; brain pointed at a remote host → FAIL.
+- **"Done means preflight passed"** is written into `CLAUDE.md` for future sessions, together with test-quietly, never-edit-company-files and measure-don't-assume.
+
 ### Phase 6: Proof that nothing leaves the machine (`jarvis drill`)
 Adapted from PDF Prompt 08: run a full turn (STT → search → LLM → TTS) while recording every outbound socket (wrap `socket.create_connection` and check `lsof -i -p <pid>`). The drill passes only if every host is local. It also prints the honest list of features that would need the internet (currently: none; model downloads happen only at install time; set `HF_HUB_OFFLINE=1` at runtime).
 - **Check:** run it with Wi-Fi off; it must still answer.

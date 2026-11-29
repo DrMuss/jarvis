@@ -41,6 +41,7 @@ uv run python steps/phase-0/verify.py
 
 ```bash
 uv run jarvis index                      # build/update the search index (first run: a few minutes)
+uv run jarvis preflight                  # check everything works; ends with your Mac's latency budget
 uv run jarvis ask "What is the monthly platform fee?"
 uv run jarvis chat                       # spoken conversation; 'open 2', 'show 1 in finder', 'quiet', 'quit'; Ctrl+C stops speech
 uv run jarvis search "cooling-off"       # raw search results, no answer

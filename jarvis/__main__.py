@@ -168,6 +168,24 @@ def _print_speech(stats, started: float) -> None:
 
 
 @app.command()
+def preflight(
+    quick: bool = typer.Option(False, "--quick", help="Skip the voice and ears checks (brain, index and safety only)."),
+    root: Optional[str] = typer.Option(None),
+) -> None:
+    """Run every live chain end to end; print a verdict and the latency budget. Exit 1 on any failure."""
+    import warnings
+
+    from jarvis.preflight import Preflight
+
+    import logging
+
+    warnings.filterwarnings("ignore")
+    logging.getLogger("phonemizer").setLevel(logging.ERROR)  # harmless "words count mismatch" noise
+    code = Preflight(load_settings(root), quick=quick, printer=lambda line: console.print(line, markup=False, highlight=False)).run()
+    raise typer.Exit(code)
+
+
+@app.command()
 def listen(
     mute: bool = MUTE_OPT,
     file: Optional[str] = typer.Option(None, help="Feed a 16 kHz mono WAV instead of the microphone (testing)."),
